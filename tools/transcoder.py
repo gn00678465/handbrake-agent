@@ -13,9 +13,7 @@ from tools.sleep_guard import prevent_sleep
 def _get_duration(path: str) -> float:
     """取得影片時長（秒）"""
     cmd = ["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", path]
-    result = subprocess.run(
-        cmd, capture_output=True, text=True, check=True, encoding="utf-8", errors="replace"
-    )
+    result = subprocess.run(cmd, capture_output=True, text=True, check=True, encoding="utf-8", errors="replace")
     return float(json.loads(result.stdout)["format"]["duration"])
 
 
@@ -59,10 +57,20 @@ def transcode_with_ffmpeg(
             map_video = "[outv]"
 
         cmd = [
-            "ffmpeg", "-y", "-i", input_path,
-            "-filter_complex", filter_str,
-            "-map", map_video,
-            "-c:v", "libx265", "-crf", str(crf), "-preset", preset,
+            "ffmpeg",
+            "-y",
+            "-i",
+            input_path,
+            "-filter_complex",
+            filter_str,
+            "-map",
+            map_video,
+            "-c:v",
+            "libx265",
+            "-crf",
+            str(crf),
+            "-preset",
+            preset,
             "-an",  # preview 不需要音訊
             output_path,
         ]

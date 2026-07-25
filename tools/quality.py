@@ -16,9 +16,7 @@ from tools.sleep_guard import prevent_sleep
 def _get_duration(path: str) -> float:
     """取得影片時長（秒）"""
     cmd = ["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", path]
-    result = subprocess.run(
-        cmd, capture_output=True, text=True, check=True, encoding="utf-8", errors="replace"
-    )
+    result = subprocess.run(cmd, capture_output=True, text=True, check=True, encoding="utf-8", errors="replace")
     return float(json.loads(result.stdout)["format"]["duration"])
 
 
@@ -73,12 +71,30 @@ def calculate_vmaf(
         )
         cmd = [
             "ffmpeg",
-            "-i", distorted_path,
-            "-ss", str(starts[0]), "-t", str(seg_dur), "-i", reference_path,
-            "-ss", str(starts[1]), "-t", str(seg_dur), "-i", reference_path,
-            "-ss", str(starts[2]), "-t", str(seg_dur), "-i", reference_path,
-            "-filter_complex", filter_complex,
-            "-f", "null",
+            "-i",
+            distorted_path,
+            "-ss",
+            str(starts[0]),
+            "-t",
+            str(seg_dur),
+            "-i",
+            reference_path,
+            "-ss",
+            str(starts[1]),
+            "-t",
+            str(seg_dur),
+            "-i",
+            reference_path,
+            "-ss",
+            str(starts[2]),
+            "-t",
+            str(seg_dur),
+            "-i",
+            reference_path,
+            "-filter_complex",
+            filter_complex,
+            "-f",
+            "null",
             "-",
         ]
     else:
@@ -90,11 +106,16 @@ def calculate_vmaf(
         # -t 放在第二個 -i 前，限制 reference 只讀取與 distorted 等長，防止空幀計分
         cmd = [
             "ffmpeg",
-            "-i", distorted_path,
-            "-t", str(distorted_duration),
-            "-i", reference_path,
-            "-lavfi", lavfi,
-            "-f", "null",
+            "-i",
+            distorted_path,
+            "-t",
+            str(distorted_duration),
+            "-i",
+            reference_path,
+            "-lavfi",
+            lavfi,
+            "-f",
+            "null",
             "-",
         ]
 

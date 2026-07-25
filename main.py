@@ -140,13 +140,17 @@ class VideoTranscoder:
         if use_ffmpeg:
             # --ffmpeg + --preview：啟用多段採樣；單獨 --ffmpeg：普通轉碼
             success = transcode_with_ffmpeg(
-                input_path, str(output_path), params,
+                input_path,
+                str(output_path),
+                params,
                 duration_limit=preview_duration if preview_mode else None,
                 multi_segment=preview_mode and use_ffmpeg,
             )
         else:
             success = transcode_with_handbrake(
-                input_path, str(output_path), params,
+                input_path,
+                str(output_path),
+                params,
                 duration_limit=preview_duration if preview_mode else None,
             )
 
@@ -162,7 +166,8 @@ class VideoTranscoder:
             try:
                 if quality_method == "vmaf":
                     quality_scores = calculate_vmaf(
-                        input_path, str(output_path),
+                        input_path,
+                        str(output_path),
                         n_subsample=vmaf_subsample,
                         is_preview=preview_mode and use_ffmpeg,
                     )
