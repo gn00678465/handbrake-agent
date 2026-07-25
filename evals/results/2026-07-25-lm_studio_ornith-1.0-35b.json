@@ -1,0 +1,176 @@
+{
+  "model": "lm_studio/ornith-1.0-35b",
+  "date": "2026-07-25 17:21:21",
+  "auto_loop_max": 2,
+  "vmaf_threshold": 85.0,
+  "preview_duration_s": 60,
+  "scope_note": "基線 v1 只量 preview 參數搜尋迴圈（Phase 1），不含 Phase 2 全片轉碼。",
+  "videos": [
+    {
+      "id": "animation-caminandes-llama-drama",
+      "category": "動畫",
+      "rounds": [
+        {
+          "round": 1,
+          "params": {
+            "recommended_crf": 22,
+            "preset": "slow",
+            "resolution": "keep",
+            "estimated_size_reduction": "40%",
+            "reasoning": "原始為 1080p/24fps 標準品質內容，位元率約 2.9 Mbps 屬正常範圍。設定 CRF 22 可在維持高畫質的同時發揮 H.265 壓縮優勢；搭配 slow preset 可進一步提升編碼效率，預計可節省約 40% 檔案大小且視覺品質不輸原片。音訊直接複製以保留原始音質並縮短轉檔時間。"
+          },
+          "vmaf": 95.678773,
+          "preview_size_bytes": 16531024,
+          "compression_pct": 26.92556139538572,
+          "elapsed_s": 70.64393615722656
+        }
+      ],
+      "rounds_used": 1,
+      "early_exit": true,
+      "fallback_count": 0,
+      "elapsed_s": 70.67465591430664,
+      "error": null
+    },
+    {
+      "id": "live-action-greenland-aerial",
+      "category": "實拍",
+      "rounds": [
+        {
+          "round": 1,
+          "params": {
+            "recommended_crf": 22,
+            "preset": "medium",
+            "resolution": "keep",
+            "estimated_size_reduction": "40%",
+            "reasoning": "原始為 1080p/24fps 標準高清內容，計算平均位元率約 2 Mbps。H.265 搭配 CRF 22 可在維持視覺品質的同時發揮編碼優勢；medium preset 兼顧轉碼速度與壓縮效率；原始解析度符合標準高清規格，直接保留即可，預期可獲得約 40% 的檔案縮減。"
+          },
+          "vmaf": 94.726855,
+          "preview_size_bytes": 11556137,
+          "compression_pct": 18.51021665431587,
+          "elapsed_s": 41.56371784210205
+        }
+      ],
+      "rounds_used": 1,
+      "early_exit": true,
+      "fallback_count": 0,
+      "elapsed_s": 41.59216594696045,
+      "error": null
+    },
+    {
+      "id": "high-motion-drone-reel-2018",
+      "category": "高動態",
+      "rounds": [
+        {
+          "round": 1,
+          "params": {
+            "recommended_crf": 20,
+            "preset": "slow",
+            "resolution": "keep",
+            "estimated_size_reduction": "40%",
+            "reasoning": "原始影片為 1080p，依檔案大小與時長推算平均位元率約 12 Mbps，屬高畫質內容。建議 CRF 設為 20 以保留細節，Preset 選用 slow 以發揮 H.265 最佳壓縮效率。原始解析度足夠，維持 keep。預期可達約 40% 的檔案縮減率且視覺品質不降。"
+          },
+          "vmaf": 98.255804,
+          "preview_size_bytes": 83042178,
+          "compression_pct": 10.213546089734582,
+          "elapsed_s": 2680.8092398643494
+        }
+      ],
+      "rounds_used": 1,
+      "early_exit": true,
+      "fallback_count": 0,
+      "elapsed_s": 2680.8312571048737,
+      "error": null
+    },
+    {
+      "id": "low-bitrate-bbb-1080p-10s",
+      "category": "低位元率",
+      "rounds": [
+        {
+          "round": 1,
+          "params": {
+            "recommended_crf": 23,
+            "preset": "medium",
+            "resolution": "keep",
+            "estimated_size_reduction": "40%",
+            "reasoning": "原始影片為 1080p/60fps，H.265 對高解析度與高幀率內容的壓縮效率顯著優於 H.264。CRF 設為 23 符合 1080p 高畫質建議區間，可在維持視覺品質的同時有效控制檔案大小；Preset 選用 medium 以取得編碼速度與壓縮率的最佳平衡；由於原始位元率（832 kbps）對 1080p60 而言偏低，維持原解析度並搭配 H.265 可確保畫質不下降，預估檔案可縮減約 40%。"
+          },
+          "vmaf": 90.656866,
+          "preview_size_bytes": 6708124,
+          "compression_pct": 0.0,
+          "elapsed_s": 41.36833596229553
+        }
+      ],
+      "rounds_used": 1,
+      "early_exit": true,
+      "fallback_count": 0,
+      "elapsed_s": 41.3897910118103,
+      "error": null
+    },
+    {
+      "id": "recompressed-sintel-trailer-480p",
+      "category": "已壓過",
+      "rounds": [
+        {
+          "round": 1,
+          "params": {
+            "recommended_crf": 23,
+            "preset": "medium",
+            "resolution": "keep",
+            "estimated_size_reduction": "40%",
+            "reasoning": "原始解析度為標清（854x480）且位元率偏低（538 kbps），符合 CRF 22-26 的建議範圍，故選擇 23 以平衡品質與檔案大小。Preset 採用 medium 兼顧編碼速度與壓縮效率，解析度維持 keep 避免無謂的畫質損失。H.265 在此類標清低位元率內容上可發揮約 40% 的壓縮優勢，有效縮減檔案大小同時維持視覺品質。"
+          },
+          "vmaf": 92.664405,
+          "preview_size_bytes": 2223166,
+          "compression_pct": 47.39047104012807,
+          "elapsed_s": 34.94620609283447
+        }
+      ],
+      "rounds_used": 1,
+      "early_exit": true,
+      "fallback_count": 0,
+      "elapsed_s": 34.965529680252075,
+      "error": null
+    },
+    {
+      "id": "high-motion-jellyfish-1080p-10s",
+      "category": "高動態",
+      "rounds": [
+        {
+          "round": 1,
+          "params": {
+            "recommended_crf": 22,
+            "preset": "medium",
+            "resolution": "keep",
+            "estimated_size_reduction": "40%",
+            "reasoning": "原始為 1080p 高畫質內容且位元率約 4186 kbps 屬合理範圍，無需降解析度。CRF 設為 22 符合高畫質建議區間（20-24），能在維持原影片品質的同時最大化 H.265 壓縮優勢。Preset 選用 medium 以平衡編碼速度與壓縮效率，預期可達成約 40% 的檔案縮減。"
+          },
+          "vmaf": 95.118855,
+          "preview_size_bytes": 8172376,
+          "compression_pct": 2.5689334807719177,
+          "elapsed_s": 32.37339687347412
+        }
+      ],
+      "rounds_used": 1,
+      "early_exit": true,
+      "fallback_count": 0,
+      "elapsed_s": 32.393595933914185,
+      "error": null
+    }
+  ],
+  "aggregate": {
+    "evaluated_count": 6,
+    "unmet_count": 0,
+    "unmet_ratio": 0.0,
+    "early_exit_compression_pct": {
+      "min": 0.0,
+      "median": 14.361881372025225,
+      "max": 47.39047104012807,
+      "n": 6
+    },
+    "fallback_hit_videos": 0,
+    "total_videos": 6,
+    "baseline_invalidated": false,
+    "total_elapsed_s": 2901.8469955921173,
+    "failed": []
+  }
+}
