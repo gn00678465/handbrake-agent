@@ -233,3 +233,6 @@ test_no_feedback*.txt
 
 # APM dependencies
 apm_modules/
+
+# Phase B golden set 影片（下載檔，checksum 記錄在 evals/golden_set.yaml；不進 git）
+evals/videos/
