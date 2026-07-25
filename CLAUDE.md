@@ -107,3 +107,17 @@ uv run main.py --version
 # main.py
 VMAF_GOOD_THRESHOLD = 85  # saves params and stops auto-loop early
 ```
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in this repo's GitHub Issues (`gn00678465/handbrake-agent`), operated via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five canonical triage roles, each label string equal to its name. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context — one `CONTEXT.md` plus `docs/adr/` at the repo root. See `docs/agents/domain.md`.
