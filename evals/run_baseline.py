@@ -48,8 +48,13 @@ import yaml
 # 需手動補上；以 `import evals.run_baseline` 匯入（例如測試）時 repo root 通常已在 sys.path，
 # 這裡是幂等操作。
 REPO_ROOT = Path(__file__).resolve().parent.parent
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+# repo root 必須排在 sys.path 最前面：editable 安裝的 .pth 會把 repo root 附加在
+# site-packages「之後」，而 wheel force-include 的 main.py 在 site-packages 有實體舊副本——
+# 若只檢查「in sys.path」就不插入，`import main` 會命中陳舊副本（tools/cli 無副本、
+# 永遠走 repo），造成新舊模組混搭的難查錯誤。
+if str(REPO_ROOT) in sys.path:
+    sys.path.remove(str(REPO_ROOT))
+sys.path.insert(0, str(REPO_ROOT))
 
 from cli.provider_config import load_provider_settings, resolve_llm  # noqa: E402
 from main import VMAF_GOOD_THRESHOLD, VideoTranscoder  # noqa: E402
