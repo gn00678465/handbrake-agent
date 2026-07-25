@@ -449,7 +449,9 @@ def run_video_search(
     try:
         for round_idx in range(1, max_rounds + 1):
             loop_vmaf_feedback = _read_vmaf_feedback(current_vmaf_json)
-            round_output = scratch_dir / f"{entry['id']}_r{round_idx}_preview{video_path.suffix}"
+            # 輸出容器固定用 .mp4：來源若是 webm（例如 vp8/vp9），沿用來源副檔名會讓 ffmpeg
+            # 把 H.265 塞進 webm 容器，muxer 不支援直接失敗。
+            round_output = scratch_dir / f"{entry['id']}_r{round_idx}_preview.mp4"
             round_start = time.time()
 
             result = (
