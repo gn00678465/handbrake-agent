@@ -11,6 +11,7 @@ from typing import Any, Dict
 from tqdm import tqdm
 
 from tools.sleep_guard import prevent_sleep
+from tools.transcoder import preview_segment_plan
 
 
 def _get_duration(path: str) -> float:
@@ -25,6 +26,7 @@ def calculate_vmaf(
     distorted_path: str,
     n_subsample: int = 1,
     is_preview: bool = False,
+    preview_duration: float = None,
 ) -> Dict[str, float]:
     """
     使用 VMAF 計算影片品質
@@ -34,10 +36,16 @@ def calculate_vmaf(
         distorted_path: 轉碼後影片路徑
         n_subsample: 每 N 幀取樣一次
         is_preview: 是否為預覽模式（若是，則對原始片執行相同的多段採樣拼接以對齊）
+        preview_duration: is_preview=True 時必填，預覽模式的時長限制（秒），必須與產生
+            distorted_path 時傳給 transcode_with_ffmpeg 的 duration_limit 相同，才能讓
+            兩邊的分段規劃（preview_segment_plan）算出一致的切點
 
     Returns:
         VMAF 分數字典
     """
+    if is_preview and preview_duration is None:
+        raise ValueError("calculate_vmaf(is_preview=True) 必須提供 preview_duration")
+
     distorted_duration = _get_duration(distorted_path)
     ref_total_duration = _get_duration(reference_path) if is_preview else None
 
@@ -54,49 +62,26 @@ def calculate_vmaf(
     libvmaf_opts = f"log_fmt=json:log_path={vmaf_json_name}:n_threads={n_threads}:n_subsample={n_subsample}"
 
     if is_preview:
-        # 預覽模式：用 -ss/-t 各自 seek reference 的三段，再 concat 對齊 distorted
-        # 每段起始點與 transcoder.py 完全一致（10%, 50%, 80%）
-        seg_dur = distorted_duration / 3
-        starts = [ref_total_duration * 0.1, ref_total_duration * 0.5, ref_total_duration * 0.8]
+        # 預覽模式：用 -ss/-t 各自 seek reference 的每一段，再 concat 對齊 distorted。
+        # 分段規劃與 transcoder.py 共用同一份 preview_segment_plan，避免兩邊各自算分段而漂移
+        # （尤其是片尾不足 duration_limit / 3 秒而被截短的最後一段）。
+        plan = preview_segment_plan(ref_total_duration, preview_duration)
+        n = len(plan)
 
-        # inputs 1/2/3 = reference 的三個片段；不使用 split，避免大量緩衝
+        # inputs 1..n = reference 的各個片段；不使用 split，避免大量緩衝
+        ref_filters = ";".join(f"[{i + 1}:v]setpts=PTS-STARTPTS[r{i}]" for i in range(n))
+        concat_labels = "".join(f"[r{i}]" for i in range(n))
         filter_complex = (
-            "[1:v]setpts=PTS-STARTPTS[r0];"
-            "[2:v]setpts=PTS-STARTPTS[r1];"
-            "[3:v]setpts=PTS-STARTPTS[r2];"
-            "[r0][r1][r2]concat=n=3:v=1:a=0[refv];"
+            f"{ref_filters};"
+            f"{concat_labels}concat=n={n}:v=1:a=0[refv];"
             "[0:v]scale=1920:1080:flags=bicubic[dis];"
             "[refv]scale=1920:1080:flags=bicubic[ref];"
             f"[dis][ref]libvmaf={libvmaf_opts}"
         )
-        cmd = [
-            "ffmpeg",
-            "-i",
-            distorted_path,
-            "-ss",
-            str(starts[0]),
-            "-t",
-            str(seg_dur),
-            "-i",
-            reference_path,
-            "-ss",
-            str(starts[1]),
-            "-t",
-            str(seg_dur),
-            "-i",
-            reference_path,
-            "-ss",
-            str(starts[2]),
-            "-t",
-            str(seg_dur),
-            "-i",
-            reference_path,
-            "-filter_complex",
-            filter_complex,
-            "-f",
-            "null",
-            "-",
-        ]
+        cmd = ["ffmpeg", "-i", distorted_path]
+        for start, seg_dur in plan:
+            cmd.extend(["-ss", str(start), "-t", str(seg_dur), "-i", reference_path])
+        cmd.extend(["-filter_complex", filter_complex, "-f", "null", "-"])
     else:
         lavfi = (
             "[0:v]scale=1920:1080:flags=bicubic[dis];"

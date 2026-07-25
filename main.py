@@ -170,6 +170,7 @@ class VideoTranscoder:
                         str(output_path),
                         n_subsample=vmaf_subsample,
                         is_preview=preview_mode and use_ffmpeg,
+                        preview_duration=preview_duration if preview_mode else None,
                     )
                     vmaf_json_path = quality_scores.get("_vmaf_json_path", "") if quality_scores else None
                 else:
