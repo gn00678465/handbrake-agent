@@ -1,6 +1,6 @@
 # HandBrake Agent CLI 參考文件
 
-`handbrake-agent` (hba) 是一個由 AI 驅動的影片轉碼工具，整合了 GitHub Copilot SDK、FFmpeg 與 HandBrake。
+`handbrake-agent` (hba) 是一個由 AI 驅動的影片轉碼工具，整合了 LiteLLM、FFmpeg 與 HandBrake。
 
 ## 主要指令用法
 

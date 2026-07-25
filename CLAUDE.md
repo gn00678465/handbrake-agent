@@ -57,10 +57,12 @@ Each flag is an independent module with a single `add_to(parser, **kwargs)` func
 Five sequential steps printed as `[1/5]`…`[5/5]`:
 
 1. **Video info** — `ffprobe` via `tools/video_info.py`
-2. **Parameters** — AI analysis via `tools/ai_analyzer.py` (GitHub Copilot SDK), or load from `--params-file`
+2. **Parameters** — AI analysis via `tools/ai_analyzer.py` (LiteLLM), or load from `--params-file`
 3. **Transcode** — FFmpeg or HandBrake via `tools/transcoder.py` (tqdm progress bar driven by stderr/stdout)
 4. **Quality verification** — VMAF (`tools/quality.py`, tqdm progress) or PSNR/SSIM
 5. **Result** — size/compression report; in preview mode saves `params_*.json` if VMAF ≥ 85
+
+LLM provider/model/api_base settings are read from `~/.config/hba/config.yaml` via `cli/provider_config.py`; API keys are supplied through shell environment variables (e.g. `OPENROUTER_API_KEY`), not the config file.
 
 ### Run Workflow (`_run_workflow`)
 

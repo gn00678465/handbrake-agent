@@ -1,6 +1,6 @@
 # HandBrake Agent - AI 影片轉碼工具
 
-使用 GitHub Copilot SDK 提供 AI 驅動的影片轉碼參數優化建議，專為高品質、高效率轉碼設計。
+使用 LiteLLM 提供 AI 驅動的影片轉碼參數優化建議（支援 OpenRouter 雲端與 LM Studio / Ollama 本地端），專為高品質、高效率轉碼設計。
 
 **版本：** 1.5.3
 **狀態：** ✅ 生產就緒
@@ -36,7 +36,7 @@
 
 ## 功能特點
 
-- 🤖 **AI 參數優化**：使用 GitHub Copilot SDK (Claude 3.5 Sonnet / gpt-5-mini) 分析影片特性，自動建議最佳轉碼參數
+- 🤖 **AI 參數優化**：使用 LiteLLM（支援 OpenRouter 雲端與 LM Studio / Ollama 本地端）分析影片特性，自動建議最佳轉碼參數
 - 📊 **品質驗證**：支援 VMAF、PSNR、SSIM 等品質評估指標，並支援 **VMAF 取樣間隔** 以提升 5x 驗證速度
 - ⚡ **極速預覽 (Smart Preview)**：自動跳過音訊處理並採用多段切割技術，比完整轉碼快 30-50x，比一般預覽快 3x
 - 🔄 **自動迭代優化**：支援 `auto-loop` 模式，自動執行「分析 -> 預覽 -> 品質驗證 -> 參數精調」的閉環優化
@@ -59,11 +59,27 @@ uv pip install -r requirements.lock
 pip install -r requirements.txt
 ```
 
-### 第 2 步：確認 Copilot CLI
+### 第 2 步：設定 LLM provider
+
+在 `~/.config/hba/config.yaml` 建立 provider 設定（A0 階段僅支援 home 層設定檔，API key 一律由 shell 環境變數提供，設定檔本身不放金鑰）。
+
+**雲端（OpenRouter）範例：**
+
+```yaml
+provider: openrouter
+model: anthropic/claude-sonnet-4.5
+```
 
 ```bash
-# 檢查 Copilot CLI 是否已安裝並登入
-copilot login
+export OPENROUTER_API_KEY="your-api-key"
+```
+
+**本地端（LM Studio / Ollama）範例：**
+
+```yaml
+provider: lm_studio
+model: qwen2.5-coder-32b-instruct
+api_base: http://localhost:1234/v1
 ```
 
 ### 第 3 步：一鍵自動優化並轉碼
@@ -80,9 +96,11 @@ uv run main.py run your_video.mp4 --vmaf 5
 ### 必需工具
 
 1. **Python 3.8+**（推薦 3.13）
-2. **GitHub Copilot CLI** (需要有效訂閱)
+2. **LLM provider**：雲端（如 OpenRouter，需 API key）或本地端（如 LM Studio / Ollama，需自行啟動服務），見下方「設定 LLM provider」
 3. **FFmpeg** (推薦，必備於 VMAF 驗證)
 4. **HandBrake CLI** (選用，可改用 `--ffmpeg` 使用內建 FFmpeg 轉碼)
+
+> 從原始碼重建 `uv.lock` 需 Rust >= 1.85（litellm 的傳遞相依需求）。
 
 ---
 
@@ -189,7 +207,8 @@ hba input.mp4 --prompt "這是動畫內容，請優先保留線條清晰度"
 
 - `main.py`：主程式入口與 CLI 邏輯
 - `tools/video_info.py`：使用 ffprobe 提取影片元數據
-- `tools/ai_analyzer.py`：與 GitHub Copilot SDK (AI) 互動，根據影片資訊與 VMAF 指標產出參數建議
+- `tools/ai_analyzer.py`：透過 LiteLLM 與 AI 模型互動，根據影片資訊與 VMAF 指標產出參數建議
+- `cli/provider_config.py`：讀取 `~/.config/hba/config.yaml` 並組合 LiteLLM 所需的 provider/model/api_base 設定
 - `tools/transcoder.py`：封裝 FFmpeg 與 HandBrake 轉碼邏輯
 - `tools/quality.py`：計算 VMAF、PSNR、SSIM 等品質數據
 - `docs/cli_reference.md`：詳細的 CLI 指令參考
