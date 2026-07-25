@@ -5,7 +5,6 @@ author: Madao
 dependencies:
   apm:
   - mattpocock/skills/skills/in-progress/handoff
-  - github/awesome-copilot/skills/copilot-sdk
   mcp: []
 includes: auto
 scripts: {}

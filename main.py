@@ -621,7 +621,7 @@ def _legacy_process_one(
 def _legacy_main():
     """原有指令入口點"""
     parser = argparse.ArgumentParser(
-        description="AI 影片轉碼工具 (Copilot SDK 版)",
+        description="AI 影片轉碼工具 (LiteLLM 版)",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 範例:
