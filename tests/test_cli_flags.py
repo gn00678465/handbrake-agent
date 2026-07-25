@@ -124,7 +124,7 @@ class TestModel:
         p = make_parser()
         model.add_to(p)
         args = p.parse_args([])
-        assert args.model == "gpt-5-mini"
+        assert args.model is None
 
     def test_custom_default(self):
         p = make_parser()
@@ -137,9 +137,6 @@ class TestModel:
         model.add_to(p)
         args = p.parse_args(["--model", "claude-3"])
         assert args.model == "claude-3"
-
-    def test_default_model_constant(self):
-        assert model.DEFAULT_MODEL == "gpt-5-mini"
 
 
 # ── prompt ────────────────────────────────────────────────────────────────────
@@ -428,7 +425,7 @@ class TestComposed:
         assert args.preview_duration == 30
         assert args.yes is False
         assert args.vmaf_feedback is None
-        assert args.model == "gpt-5-mini"
+        assert args.model is None
         assert args.auto_loop is None
         assert args.prompt is None
         assert args.params_file is None

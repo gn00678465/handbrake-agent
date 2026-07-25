@@ -54,6 +54,7 @@ class VideoTranscoder:
         extra_prompt: str = None,
         params_override: Dict[str, Any] = None,
         vmaf_subsample: int = 1,
+        api_base: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         完整的影片處理流程
@@ -68,10 +69,11 @@ class VideoTranscoder:
             preview_duration: 預覽模式的時長（秒）
             auto_confirm: 自動確認轉碼
             vmaf_feedback: VMAF 反饋資料
-            model: Copilot SDK 使用的 AI 模型名稱
+            model: 完整的 LiteLLM 模型字串
             extra_prompt: 使用者自訂的額外提示詞
             params_override: 直接指定轉碼參數，略過 AI 分析
             vmaf_subsample: VMAF 取樣間隔（每 N 幀計算一次）
+            api_base: 自訂 API 端點（本地 provider 需要）
 
         Returns:
             包含處理結果的字典（含 vmaf_json_path、params、params_path 等）
@@ -105,7 +107,9 @@ class VideoTranscoder:
             if extra_prompt:
                 print(f"  附加 prompt: {extra_prompt[:60]}{'...' if len(extra_prompt) > 60 else ''}")
             try:
-                params = analyze_video(video_info, file_size_mb, vmaf_feedback, model=model, extra_prompt=extra_prompt)
+                params = analyze_video(
+                    video_info, file_size_mb, vmaf_feedback, model=model, extra_prompt=extra_prompt, api_base=api_base
+                )
             except Exception as e:
                 print(f"AI 分析失敗: {e}")
                 return {}
@@ -245,6 +249,7 @@ class VideoTranscoder:
         auto_confirm: bool = False,
         model: str = "gpt-5-mini",
         extra_prompt: str = None,
+        api_base: Optional[str] = None,
     ):
         """批次處理資料夾中的影片"""
         folder = Path(folder_path)
@@ -268,6 +273,7 @@ class VideoTranscoder:
                     auto_confirm=auto_confirm,
                     model=model,
                     extra_prompt=extra_prompt,
+                    api_base=api_base,
                 )
             except Exception as e:
                 tqdm.write(f"處理失敗：{e}")
@@ -336,6 +342,7 @@ def _run_workflow(args):
                     model=args.model,
                     extra_prompt=getattr(args, "prompt", None),
                     vmaf_subsample=vmaf_subsample,
+                    api_base=args.api_base,
                 )
                 or {}
             )
@@ -408,6 +415,7 @@ def _run_workflow(args):
             extra_prompt=getattr(args, "prompt", None),
             params_override=params_for_phase2,
             vmaf_subsample=vmaf_subsample,
+            api_base=args.api_base,
         )
         or {}
     )
@@ -464,6 +472,7 @@ def _run_main():
     args = parser.parse_args()
 
     config_inputs = _apply_config(args, parser)
+    _resolve_provider(args, parser)
     inputs_to_process = _resolve_inputs(args, config_inputs, parser)
 
     multi = len(inputs_to_process) > 1
@@ -494,6 +503,18 @@ def _apply_config(args, parser) -> list:
     if config_inputs:
         print(f"[Config] 讀取 inputs 清單，共 {len(config_inputs)} 筆")
     return config_inputs
+
+
+def _resolve_provider(args, parser) -> None:
+    """讀取 provider 設定並組合 LiteLLM 模型字串，寫回 args.model / args.api_base。"""
+    from cli.provider_config import load_provider_settings, resolve_llm
+
+    settings = load_provider_settings(getattr(args, "config", None))
+    cli_model = args.model
+    try:
+        args.model, args.api_base = resolve_llm(cli_model, settings)
+    except ValueError as e:
+        parser.error(str(e))
 
 
 def _resolve_inputs(args, config_inputs: list, parser) -> list:
@@ -558,6 +579,7 @@ def _legacy_process_one(
                     model=args.model,
                     extra_prompt=args.prompt,
                     vmaf_subsample=vmaf_subsample,
+                    api_base=args.api_base,
                 )
                 or {}
             )
@@ -592,6 +614,7 @@ def _legacy_process_one(
             extra_prompt=args.prompt,
             params_override=params_override,
             vmaf_subsample=vmaf_subsample,
+            api_base=args.api_base,
         )
 
 
@@ -640,6 +663,7 @@ def _legacy_main():
     config_inputs = _apply_config(args, parser)
     if args.batch and config_inputs and not args.input:
         parser.error("--batch 與 --config 內的 inputs: 不能同時使用（兩者語意不同）")
+    _resolve_provider(args, parser)
     inputs_to_process = _resolve_inputs(args, config_inputs, parser)
 
     transcoder = VideoTranscoder()
@@ -684,6 +708,7 @@ def _legacy_main():
             auto_confirm=args.yes,
             model=args.model,
             extra_prompt=args.prompt,
+            api_base=args.api_base,
         )
         return
 

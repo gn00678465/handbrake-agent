@@ -1,11 +1,22 @@
-"""Video analysis using GitHub Copilot SDK"""
+"""Video analysis using LiteLLM"""
 
-import asyncio
 import json
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
-from copilot import CopilotClient
-from copilot.session import PermissionHandler
+import litellm
+
+_fallback_count = 0
+
+
+def get_fallback_count() -> int:
+    """回傳 `_parse_ai_response` 觸發預設值 fallback 的累計次數"""
+    return _fallback_count
+
+
+def reset_fallback_count() -> None:
+    """重置 fallback 計數（供測試 / 每次基線跑批之間重置）"""
+    global _fallback_count
+    _fallback_count = 0
 
 
 def analyze_video(
@@ -14,69 +25,34 @@ def analyze_video(
     vmaf_data: Dict[str, Any] = None,
     model: str = "gpt5-mini",
     extra_prompt: str = None,
+    api_base: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    使用 GitHub Copilot SDK 分析影片並建議最佳轉碼參數
+    使用 LiteLLM 分析影片並建議最佳轉碼參數
 
     Args:
         video_info: 影片資訊字典（來自 ffprobe）
         file_size_mb: 影片檔案大小（MB）
         vmaf_data: 上次轉碼的 vmaf.json pooled_metrics（可選）；
                    提供時 AI 會依據品質指標給出調整後的參數
-        model: 使用的 AI 模型名稱，預設為 gpt5-mini
+        model: 完整的 LiteLLM 模型字串（例如 "openrouter/anthropic/claude-sonnet-4.5"）
         extra_prompt: 使用者自訂的額外提示詞，會附加在原始 prompt 後面
+        api_base: 自訂 API 端點（本地 provider 如 lm_studio 需要）
 
     Returns:
         包含建議參數的字典
     """
-    return asyncio.run(_analyze_video_async(video_info, file_size_mb, vmaf_data, model, extra_prompt))
+    prompt = _build_analysis_prompt(video_info, file_size_mb, vmaf_data, extra_prompt)
 
+    response = litellm.completion(
+        model=model,
+        messages=[{"role": "user", "content": prompt}],
+        api_base=api_base,
+        timeout=120.0,
+    )
+    final_content = response.choices[0].message.content or ""
 
-async def _analyze_video_async(
-    video_info: Dict[str, Any],
-    file_size_mb: float,
-    vmaf_data: Dict[str, Any] = None,
-    model: str = "gpt5-mini",
-    extra_prompt: str = None,
-) -> Dict[str, Any]:
-    """
-    異步分析影片並建議最佳轉碼參數
-
-    Args:
-        video_info: 影片資訊字典（來自 ffprobe）
-        file_size_mb: 影片檔案大小（MB）
-        vmaf_data: 上次轉碼的 vmaf.json pooled_metrics（可選）
-        model: 使用的 AI 模型名稱
-        extra_prompt: 使用者自訂的額外提示詞
-
-    Returns:
-        包含建議參數的字典
-    """
-    client = CopilotClient()
-    await client.start()
-
-    try:
-        session = await client.create_session(
-            on_permission_request=PermissionHandler.approve_all,
-            model=model,
-            streaming=False,
-        )
-        try:
-            prompt = _build_analysis_prompt(video_info, file_size_mb, vmaf_data, extra_prompt)
-
-            # send_and_wait 會自動 attach 事件 handler、發 prompt、等到 session.idle，回傳最後一則 assistant message
-            result = await session.send_and_wait(prompt, timeout=120.0)
-            final_content = ""
-            if result is not None:
-                content = getattr(getattr(result, "data", None), "content", None)
-                if isinstance(content, str):
-                    final_content = content
-
-            return _parse_ai_response(final_content)
-        finally:
-            await session.destroy()
-    finally:
-        await client.stop()
+    return _parse_ai_response(final_content)
 
 
 def _build_analysis_prompt(
@@ -224,6 +200,8 @@ def _parse_ai_response(response: str) -> Dict[str, Any]:
 
     except json.JSONDecodeError as e:
         # 如果 JSON 解析失敗，使用預設值
+        global _fallback_count
+        _fallback_count += 1
         print(f"[WARN] 無法解析 AI 回應，使用預設參數: {e}")
         return {
             "recommended_crf": 23,
@@ -233,6 +211,7 @@ def _parse_ai_response(response: str) -> Dict[str, Any]:
             "reasoning": "AI 分析失敗，使用預設安全參數",
         }
     except Exception as e:
+        _fallback_count += 1
         print(f"[WARN] 解析錯誤，使用預設參數: {e}")
         return {
             "recommended_crf": 23,

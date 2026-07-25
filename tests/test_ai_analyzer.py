@@ -483,3 +483,57 @@ class TestParseAiResponse:
             '"estimated_size_reduction": "45%", "reasoning": "測試理由"}  \n\n'
         )
         assert _parse_ai_response(response) == FULL_PARAMS
+
+
+# ── _fallback_count（A0 新增的計數器；非 characterization，測的是模組狀態） ─────
+
+
+class TestFallbackCount:
+    """測 A0 新增的 fallback 計數器，不屬於 characterization 範圍。
+
+    驗證兩個 except 分支（JSONDecodeError / 其餘 Exception）都會累加，
+    成功解析不累加，reset_fallback_count() 可歸零。
+    """
+
+    def setup_method(self):
+        from tools.ai_analyzer import reset_fallback_count
+
+        reset_fallback_count()
+
+    def test_reset_starts_at_zero(self):
+        from tools.ai_analyzer import get_fallback_count
+
+        assert get_fallback_count() == 0
+
+    def test_not_json_increments_via_json_decode_error_branch(self):
+        from tools.ai_analyzer import get_fallback_count
+
+        _parse_ai_response("this is not json at all")
+        assert get_fallback_count() == 1
+
+    def test_missing_field_increments_via_generic_exception_branch(self):
+        from tools.ai_analyzer import get_fallback_count
+
+        _parse_ai_response("this is not json at all")  # 1st: JSONDecodeError 分支
+        response = (
+            '{"recommended_crf": 22, "preset": "slow", "resolution": "keep", ' '"estimated_size_reduction": "45%"}'
+        )
+        _parse_ai_response(response)  # 2nd: 缺 reasoning → ValueError → Exception 分支
+        assert get_fallback_count() == 2
+
+    def test_successful_parse_does_not_increment(self):
+        from tools.ai_analyzer import get_fallback_count
+
+        _parse_ai_response(
+            '{"recommended_crf": 22, "preset": "slow", "resolution": "keep", '
+            '"estimated_size_reduction": "45%", "reasoning": "測試理由"}'
+        )
+        assert get_fallback_count() == 0
+
+    def test_reset_zeroes_out_after_increments(self):
+        from tools.ai_analyzer import get_fallback_count, reset_fallback_count
+
+        _parse_ai_response("this is not json at all")
+        assert get_fallback_count() == 1
+        reset_fallback_count()
+        assert get_fallback_count() == 0

@@ -23,6 +23,8 @@ import yaml
 
 ALLOWED_KEYS = {
     "model",
+    "provider",
+    "api_base",
     "prompt",
     "ffmpeg",
     "vmaf",
