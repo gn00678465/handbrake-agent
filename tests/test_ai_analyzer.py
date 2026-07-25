@@ -252,11 +252,17 @@ class TestAnalysisResponseSchema:
     def test_additional_properties_false(self):
         assert ANALYSIS_RESPONSE_SCHEMA["additionalProperties"] is False
 
-    def test_crf_is_integer_18_to_28(self):
+    def test_crf_is_integer_type_only(self):
+        # 刻意不帶 minimum/maximum：OpenRouter 轉 Anthropic 對 integer 型別的
+        # minimum/maximum 回 400（見 tools/ai_analyzer.py 註解）。範圍保護改由
+        # `_parse_ai_response` 的程式端 crf ∈ [CRF_MIN, CRF_MAX] 驗證負責，
+        # 見 TestParseAiResponseFailure 的 test_crf_out_of_range_raises 等案例。
         crf_schema = ANALYSIS_RESPONSE_SCHEMA["properties"]["recommended_crf"]
         assert crf_schema["type"] == "integer"
-        assert crf_schema["minimum"] == 18 == CRF_MIN
-        assert crf_schema["maximum"] == 28 == CRF_MAX
+        assert "minimum" not in crf_schema
+        assert "maximum" not in crf_schema
+        assert CRF_MIN == 18
+        assert CRF_MAX == 28
 
     def test_preset_is_nine_value_enum(self):
         preset_schema = ANALYSIS_RESPONSE_SCHEMA["properties"]["preset"]
@@ -462,6 +468,61 @@ class TestAnalyzeVideoResponseFormat:
 
         with pytest.raises(litellm.BadRequestError):
             analyze_video(VIDEO_INFO, FILE_SIZE_MB, model="fake/model")
+
+    def test_falls_back_once_when_response_content_is_empty(self, monkeypatch, capsys):
+        # LM Studio + reasoning 模型（例如 ornith）帶 response_format 時 content 恆為
+        # 空字串（tokens 全進 reasoning 通道，finish_reason=stop）。第一次呼叫「成功」
+        # 但內容為空，仍應觸發降級重試一次、且第二次不帶 response_format。
+        calls = []
+
+        def fake_completion(**kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                return _fake_response("")
+            return _fake_response(_VALID_CONTENT)
+
+        monkeypatch.setattr("tools.ai_analyzer.litellm.completion", fake_completion)
+
+        result = analyze_video(VIDEO_INFO, FILE_SIZE_MB, model="fake/model")
+
+        assert result["recommended_crf"] == 22
+        assert len(calls) == 2
+        assert "response_format" in calls[0]
+        assert "response_format" not in calls[1]
+        out = capsys.readouterr().out
+        assert "[WARN] provider 回應內容為空" in out
+        assert "退回 prompt 約束" in out
+
+    def test_whitespace_only_content_also_treated_as_empty(self, monkeypatch):
+        calls = []
+
+        def fake_completion(**kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                return _fake_response("   \n\t  ")
+            return _fake_response(_VALID_CONTENT)
+
+        monkeypatch.setattr("tools.ai_analyzer.litellm.completion", fake_completion)
+
+        result = analyze_video(VIDEO_INFO, FILE_SIZE_MB, model="fake/model")
+
+        assert result["recommended_crf"] == 22
+        assert len(calls) == 2
+
+    def test_empty_response_degradation_does_not_loop_if_second_call_also_empty(self, monkeypatch):
+        # 兩次都空 → 不會有第三次呼叫，空字串直接交給 _parse_ai_response 拋出。
+        calls = []
+
+        def fake_completion(**kwargs):
+            calls.append(kwargs)
+            return _fake_response("")
+
+        monkeypatch.setattr("tools.ai_analyzer.litellm.completion", fake_completion)
+
+        with pytest.raises(AIResponseParseError):
+            analyze_video(VIDEO_INFO, FILE_SIZE_MB, model="fake/model")
+
+        assert len(calls) == 2
 
 
 # ── _fallback_count（計數語意改為「解析失敗次數」，evals 的 fallback 紀律沿用） ──

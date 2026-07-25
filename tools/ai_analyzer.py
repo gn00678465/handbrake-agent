@@ -30,8 +30,10 @@ ANALYSIS_RESPONSE_SCHEMA: Dict[str, Any] = {
     "properties": {
         "recommended_crf": {
             "type": "integer",
-            "minimum": CRF_MIN,
-            "maximum": CRF_MAX,
+            # 刻意不帶 minimum/maximum：OpenRouter 轉 Anthropic 對 integer 型別的
+            # minimum/maximum 回 400（"properties maximum, minimum are not supported"），
+            # 導致每次呼叫都先吃一次失敗才降級。範圍保護改由 `_parse_ai_response` 的
+            # 程式端 crf ∈ [CRF_MIN, CRF_MAX] 驗證負責，不受影響。
             "description": "H.265 CRF 值，18-28，越低品質越好但檔案越大",
         },
         "preset": {
@@ -138,7 +140,7 @@ def analyze_video(
             response_format=response_format,
         )
     except (litellm.UnsupportedParamsError, litellm.BadRequestError) as e:
-        # 自適應降級：provider 不支援 response_format 時退回純 prompt 約束，僅重試一次不迴圈。
+        # 自適應降級（觸發一）：provider 不支援 response_format，僅重試一次不迴圈。
         print(f"[WARN] provider 不支援 response_format，退回 prompt 約束：{e}")
         response = litellm.completion(
             model=model,
@@ -146,6 +148,20 @@ def analyze_video(
             api_base=api_base,
             timeout=120.0,
         )
+    else:
+        # 自適應降級（觸發二）：呼叫成功但 content 為空——常見於本地 reasoning 模型
+        # （例如 LM Studio + ornith）帶 response_format 時把 tokens 全塞進 reasoning
+        # 通道，finish_reason=stop 但 content 恆為空字串。與觸發一共用「僅重試一次
+        # 不迴圈」的預算：這是唯一的重試點，重試結果不論是否仍為空，都直接交給
+        # `_parse_ai_response`（空字串會走該函式的 JSONDecodeError 分支拋出）。
+        if not (response.choices[0].message.content or "").strip():
+            print("[WARN] provider 回應內容為空（疑似 response_format 與 reasoning 模型不相容），退回 prompt 約束")
+            response = litellm.completion(
+                model=model,
+                messages=messages,
+                api_base=api_base,
+                timeout=120.0,
+            )
 
     final_content = response.choices[0].message.content or ""
 
