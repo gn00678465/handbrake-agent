@@ -23,6 +23,7 @@ a = Analysis(
         'cli.flags.params_file',
         'cli.flags.preview',
         'cli.flags.prompt',
+        'cli.flags.provider',
         'cli.flags.quality_targets',
         'cli.flags.verify',
         'cli.flags.version',

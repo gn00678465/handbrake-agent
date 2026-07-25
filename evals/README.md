@@ -43,6 +43,7 @@ uv run evals/run_baseline.py --videos id1,id2              # 只跑指定影片
 uv run evals/run_baseline.py --auto-loop 3                 # 每支影片最多跑 3 輪（預設 2）
 uv run evals/run_baseline.py --model openrouter/anthropic/claude-sonnet-4.5   # 覆寫設定檔的 model
 uv run evals/run_baseline.py --config path/to/custom.yaml  # 使用自訂設定檔
+uv run evals/run_baseline.py --repeat 5                     # 整批重複跑 5 次，計算 Pass^k/Pass@k
 ```
 
 沒有設定 `provider`/`model`（`~/.config/hba/config.yaml` 或 `--config` 皆缺）時，會在**任何
@@ -81,6 +82,29 @@ main.py `_run_workflow` 的 **Phase 1**（preview 轉碼 + VMAF 迭代），**�
   計算（preview 短片段的位元率相對原始檔案的下降幅度，不是直接拿 preview 檔案大小除以原始
   檔案大小——後者會被「片段變短」這件事主導而失真）。這組數字用來校準未來雙目標門檻
   （計畫 §4.3.1）。
+
+### --repeat N 與 Pass^k vs Pass@k
+
+單次跑批只能回答「這一次雙達標了嗎」，回答不了「這個 model + harness 組合**穩定**雙達標嗎」——
+同一支影片、同樣的參數，AI 分析與轉碼路徑仍可能因為模型輸出的隨機性而在不同次執行中一次
+達標、一次不達標。`--repeat N` 把同一組已選定的影片整批重複跑 N 次（每次獨立：各自重置
+fallback 計數、各自記錄一組 `video_results`），彙整出兩個可靠性指標，取代單次執行的
+`dual_qualified_ratio`：
+
+- **Pass^k**（k 次全部雙達標才算 pass）：可靠性視角，衡量「每次都能重現」的比例。這是計畫
+  §5 Phase B 建議採用的主指標——可靠性場景要問的是「每次都做對嗎」，不是「至少做對過一次」。
+- **Pass@k**（k 次至少一次雙達標即算 pass）：樂觀視角，容易高估穩定度。
+
+兩者差距可以很大。計畫附錄引用的例子：單次成功率 Pass@1 = 0.6 時，`Pass@5 ≈ 99%`
+（跑 5 次幾乎必中一次），但 `Pass^5 ≈ 7.8%`（5 次連續全部成功的機率很低，`0.6^5 ≈ 0.078`）。
+只看 Pass@k 會嚴重高估系統的實際可靠度。
+
+`N=1`（預設，即不加 `--repeat`）時 Pass^k 與 Pass@k 都會退化為原本的 `dual_qualified_ratio`，
+欄位仍會輸出，但單次執行本來就無法回答穩定性問題，數字上兩者必然相等。
+
+結果 JSON 新增 `aggregate.pass_hat_k_ratio` / `aggregate.pass_at_k_ratio` / `aggregate.k` 三個欄位，
+以及 `repeats`（每次重複各一組完整 `video_results`，`N=1` 時是只含一組的清單）；`summary.md`
+的表格新增一欄「Pass^k(k=N)」。
 
 ### Fallback 紀律：N > 0 時基線作廢
 

@@ -18,6 +18,13 @@ main.VideoTranscoder.process_video，preview_mode=True、quality_method="vmaf"�
     uv run evals/run_baseline.py --limit 1               # 只跑第一支（煙霧測試）
     uv run evals/run_baseline.py --videos id1,id2        # 只跑指定影片
     uv run evals/run_baseline.py --config path/to.yaml --model openrouter/anthropic/claude-sonnet-4.5
+    uv run evals/run_baseline.py --repeat 5              # 整批重複跑 5 次，計算 Pass^k/Pass@k
+
+**--repeat N**（附錄 B / 計畫 §5 Phase B 的可靠性補強）：同一組影片整批重複跑 N 次，
+每次獨立（各自重置 fallback 計數、各自記錄一組 video_results），彙整出：
+  - Pass^k：每支影片 N 次**全部**雙達標才算 pass（可靠性視角，見計畫附錄 §9 引用 [^9]）。
+  - Pass@k：每支影片 N 次**至少一次**雙達標即算 pass（樂觀視角，容易高估穩定度）。
+N=1（預設）時兩者退化為 dual_qualified_ratio。
 
 本檔案的純邏輯（schema 驗證、聚合計算、summary 表格生成）皆抽成頂層函式，供
 tests/test_evals.py 直接 import 測試；CLI 進入點與實際轉碼/網路呼叫集中在
@@ -326,6 +333,48 @@ def build_aggregate(video_results: List[Dict[str, Any]], vmaf_threshold: float) 
     }
 
 
+def build_pass_k_stats(repeats: List[List[Dict[str, Any]]]) -> Dict[str, Any]:
+    """從多次重複（--repeat N）的 video_results 計算 Pass^k 與 Pass@k（附錄 B / 計畫 §5）。
+
+    影片集合以第一次重複出現的 id 為準（各次重複跑同一組已選定的影片，順序與數量一致）。
+    單支影片在單次重複中「通過」定義為：該次重複沒有 error 且雙達標（early_exit=True）——
+    與 build_aggregate 的 dual_qualified 語意一致。
+
+    Args:
+        repeats: 長度為 k 的清單，每個元素是一次完整跑批的 video_results（見 run_baseline）。
+
+    Returns:
+        {"pass_hat_k_ratio": Pass^k（每支影片 k 次全過才算 pass）,
+         "pass_at_k_ratio": Pass@k（每支影片 k 次至少一次過即算 pass）,
+         "k": len(repeats)}。
+        repeats 為空或第一次重複沒有任何影片時，兩個比例皆為 None。
+    """
+    k = len(repeats)
+    if not repeats or not repeats[0]:
+        return {"pass_hat_k_ratio": None, "pass_at_k_ratio": None, "k": k}
+
+    video_ids = [v["id"] for v in repeats[0]]
+
+    def _passed(repeat: List[Dict[str, Any]], vid: str) -> bool:
+        return any(v["id"] == vid and not v.get("error") and v.get("early_exit") for v in repeat)
+
+    hat_k_pass = 0
+    at_k_pass = 0
+    for vid in video_ids:
+        outcomes = [_passed(repeat, vid) for repeat in repeats]
+        if all(outcomes):
+            hat_k_pass += 1
+        if any(outcomes):
+            at_k_pass += 1
+
+    total = len(video_ids)
+    return {
+        "pass_hat_k_ratio": hat_k_pass / total,
+        "pass_at_k_ratio": at_k_pass / total,
+        "k": k,
+    }
+
+
 def build_result_document(
     model: str,
     auto_loop_max: int,
@@ -334,9 +383,27 @@ def build_result_document(
     video_results: List[Dict[str, Any]],
     size_target: float = DEFAULT_SIZE_TARGET,
     now: Optional[datetime] = None,
+    repeats: Optional[List[List[Dict[str, Any]]]] = None,
 ) -> Dict[str, Any]:
-    """組成單次基線跑批的完整輸出文件（寫入 evals/results/*.json 的內容）。"""
+    """組成單次基線跑批的完整輸出文件（寫入 evals/results/*.json 的內容）。
+
+    Args:
+        video_results: 供舊語意聚合（unmet_ratio 等）使用的扁平化結果；`--repeat N` 時
+            應為全部 N 次重複攤平後的清單（見 evals/run_baseline.py:main）。
+        repeats: `--repeat N` 的每次重複各一組 video_results；None 或 N=1 時省略，
+            此時 Pass^k/Pass@k 退化為 dual_qualified_ratio（附錄 B 決議）。
+    """
     now = now or datetime.now()
+    aggregate = build_aggregate(video_results, vmaf_threshold)
+
+    if repeats and len(repeats) > 1:
+        aggregate.update(build_pass_k_stats(repeats))
+    else:
+        dual = aggregate.get("dual_qualified_ratio")
+        aggregate["pass_hat_k_ratio"] = dual
+        aggregate["pass_at_k_ratio"] = dual
+        aggregate["k"] = 1
+
     return {
         "model": model,
         "date": now.strftime("%Y-%m-%d %H:%M:%S"),
@@ -346,7 +413,8 @@ def build_result_document(
         "preview_duration_s": preview_duration_s,
         "scope_note": SCOPE_NOTE,
         "videos": video_results,
-        "aggregate": build_aggregate(video_results, vmaf_threshold),
+        "repeats": repeats if repeats is not None else [video_results],
+        "aggregate": aggregate,
     }
 
 
@@ -366,9 +434,9 @@ def render_summary_md(result_docs: List[Dict[str, Any]]) -> str:
         "> fallback N > 0 的列代表該次基線混入了預設參數（CRF 23，AI 回應解析失敗時的 fallback），"
         "**該列基線作廢**，僅供除錯參考，不可作為 model swap 比較基準。",
         "",
-        "| Model | 日期 | 未達標比例 | VMAF 達標比例(舊語意) | 雙達標比例 | 早退壓縮率 min/median/max "
+        "| Model | 日期 | 未達標比例 | VMAF 達標比例(舊語意) | 雙達標比例 | Pass^k(k=N) | 早退壓縮率 min/median/max "
         "| Fallback N/M | 耗時(s) | 基線狀態 |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
 
     for doc in sorted(result_docs, key=lambda d: d.get("date", "")):
@@ -385,6 +453,10 @@ def render_summary_md(result_docs: List[Dict[str, Any]]) -> str:
         dual_qualified = agg.get("dual_qualified_ratio")
         dual_qualified_str = f"{dual_qualified:.1%}" if dual_qualified is not None else "N/A"
 
+        pass_hat_k = agg.get("pass_hat_k_ratio")
+        k = agg.get("k", 1)
+        pass_hat_k_str = f"{pass_hat_k:.1%} (k={k})" if pass_hat_k is not None else "N/A"
+
         dist = agg.get("early_exit_compression_pct")
         dist_str = f"{dist['min']:.1f}% / {dist['median']:.1f}% / {dist['max']:.1f}%" if dist else "N/A（無早退）"
 
@@ -394,8 +466,8 @@ def render_summary_md(result_docs: List[Dict[str, Any]]) -> str:
         status = "**作廢**（混入預設參數）" if agg.get("baseline_invalidated") else "有效"
 
         lines.append(
-            f"| {model} | {date} | {unmet_str} | {vmaf_qualified_str} | {dual_qualified_str} | {dist_str} "
-            f"| {n}/{m} | {elapsed:.0f} | {status} |"
+            f"| {model} | {date} | {unmet_str} | {vmaf_qualified_str} | {dual_qualified_str} | {pass_hat_k_str} "
+            f"| {dist_str} | {n}/{m} | {elapsed:.0f} | {status} |"
         )
 
     lines.append("")
@@ -634,6 +706,13 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--vmaf-subsample", type=int, default=1, metavar="N", help="VMAF 取樣間隔（預設 1，逐幀精確）")
     parser.add_argument("--limit", type=int, default=None, metavar="N", help="只跑清單中前 N 支影片（煙霧測試用）")
     parser.add_argument("--videos", default=None, metavar="ID1,ID2", help="只跑指定 id（逗號分隔）")
+    parser.add_argument(
+        "--repeat",
+        type=int,
+        default=1,
+        metavar="N",
+        help="同一組影片整批重複跑 N 次，用於計算 Pass^k/Pass@k（預設 1，即不重複）",
+    )
     return parser
 
 
@@ -682,20 +761,30 @@ def main(argv: Optional[List[str]] = None) -> None:
 
     print(
         f"[Baseline] model={model}  auto_loop={args.auto_loop}  "
-        f"vmaf_threshold={args.vmaf_threshold}  size_target={args.size_target}"
+        f"vmaf_threshold={args.vmaf_threshold}  size_target={args.size_target}  repeat={args.repeat}"
     )
     print(f"[Baseline] 共 {len(selected)} 支影片：{[e['id'] for e in selected]}")
 
-    video_results = run_baseline(
-        selected,
-        model=model,
-        api_base=api_base,
-        max_rounds=args.auto_loop,
-        vmaf_threshold=args.vmaf_threshold,
-        preview_duration=args.preview_duration,
-        vmaf_subsample=args.vmaf_subsample,
-        size_target=args.size_target,
-    )
+    # --repeat N：整批重複跑 N 次，每次呼叫 run_baseline 各自獨立（run_video_search 在每支
+    # 影片開始前都會 reset_fallback_count，天然滿足「每次獨立 reset fallback」）。
+    repeats: List[List[Dict[str, Any]]] = []
+    for i in range(1, args.repeat + 1):
+        if args.repeat > 1:
+            print(f"\n{'#' * 60}\n[Baseline] Repeat {i}/{args.repeat}\n{'#' * 60}")
+        repeats.append(
+            run_baseline(
+                selected,
+                model=model,
+                api_base=api_base,
+                max_rounds=args.auto_loop,
+                vmaf_threshold=args.vmaf_threshold,
+                preview_duration=args.preview_duration,
+                vmaf_subsample=args.vmaf_subsample,
+                size_target=args.size_target,
+            )
+        )
+
+    video_results = [v for run in repeats for v in run]
 
     doc = build_result_document(
         model=model,
@@ -704,6 +793,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         preview_duration_s=args.preview_duration,
         video_results=video_results,
         size_target=args.size_target,
+        repeats=repeats,
     )
 
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -721,6 +811,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     print("[Baseline] 完成")
     print(f"  已評估：{agg['evaluated_count']}  未雙達標比例：{agg['unmet_ratio']}")
     print(f"  VMAF 達標比例（舊語意）：{agg['vmaf_qualified_ratio']}  雙達標比例：{agg['dual_qualified_ratio']}")
+    print(f"  Pass^k (k={agg['k']})：{agg['pass_hat_k_ratio']}  Pass@k：{agg['pass_at_k_ratio']}")
     print(f"  fallback 命中：{agg['fallback_hit_videos']}/{agg['total_videos']}")
     if agg["failed"]:
         print(f"  失敗影片：{agg['failed']}")

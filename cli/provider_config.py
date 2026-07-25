@@ -1,19 +1,20 @@
-"""LLM provider 設定讀取與組合（A0 階段：最小實作）。
+"""LLM provider 設定讀取與組合（完整版：分層合併、env: 注入、啟動期驗證）。
 
 提供：
-- load_provider_settings(explicit_path): 讀 home 層與（可選的）顯式指定檔，
-  逐 key 淺合併，回傳只含 provider/model/api_base 三個 key 的 dict。
-- resolve_llm(cli_model, settings): 組出 LiteLLM 的 "provider/model" 字串
-  與 api_base，交給 tools.ai_analyzer.analyze_video 使用。
+- load_provider_settings(explicit_path): 四層合併（內建預設 < home 層 < 專案層
+  < --config 顯式檔）讀出 provider/model/api_base，並處理 `env:` 區段注入與
+  相關安全警告。
+- resolve_llm(cli_model, settings, cli_provider): 組出 LiteLLM 的
+  "provider/model" 字串與 api_base，交給 tools.ai_analyzer.analyze_video 使用；
+  CLI flag（--provider/--model）的覆寫發生在這裡，不在 load_provider_settings。
 
-範圍界線（A0）：不做分層合併（CLI > --config > ./hba.yaml > home）、不做
-`env:` 注入、不做啟動期完整驗證與引導訊息、不加 --provider flag。這些屬於
-「A 其餘」，見 docs/plans/2026-07-25-agent-refactor-plan.md 附錄 A、
-docs/adr/0001-provider-config.md。
+設計依據：docs/adr/0001-provider-config.md、
+docs/plans/2026-07-25-agent-refactor-plan.md 附錄 B 決議 1/3/4。
 """
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -24,15 +25,46 @@ _PROJECT_CONFIG_PATH = Path("./hba.yaml")
 
 _SETTINGS_KEYS = ("provider", "model", "api_base")
 
+# 內建預設層：刻意留空。ADR 明訂「無任何設定時快速失敗，沒有預設模型」，
+# 因此四層合併的最底層沒有任何 key，只是把合併順序的概念完整表達出來。
+_BUILTIN_DEFAULTS: Dict[str, Any] = {}
+
 # ollama 走 LiteLLM 的 `ollama/` 前綴會呼叫舊版 `/api/generate`，品質較差；
 # 官方建議一律使用 `ollama_chat/`。見 ADR-0001。
 _PROVIDER_NORMALIZATION = {"ollama": "ollama_chat"}
 
+# 已知 provider 清單：啟動期驗證只認得這些名稱；未列舉者印警告後原樣直通（逃生口）。
+_KNOWN_PROVIDERS = {"openrouter", "lm_studio", "ollama", "ollama_chat", "openai"}
 
-def _read_yaml_settings(path: Path) -> Dict[str, Any]:
-    """讀取單一 YAML 檔並抽出 provider/model/api_base 三個 key。
+# 雲端 provider → 該 provider 的 API key 環境變數名稱。用於判斷「api_base 來自
+# 專案層、key 由 home 層 env: 注入」這個端點導流外洩風險組合（ADR Consequences）。
+# 目前只有 openrouter，寫成可擴充的 dict。
+_CLOUD_PROVIDER_ENV_KEYS = {"openrouter": "OPENROUTER_API_KEY"}
 
-    檔案不存在時回傳空 dict；YAML 解析失敗則拋出附檔案路徑的 ValueError。
+_GUIDANCE_MESSAGE = """尚未設定 provider 與 model，請在 ~/.config/hba/config.yaml 建立設定檔（或用 --config 指定檔案）。
+
+雲端範例（OpenRouter，API key 透過 env: 區段注入，僅 home 層與 --config 顯式檔生效）：
+
+  provider: openrouter
+  model: anthropic/claude-sonnet-4.5
+  env:
+    OPENROUTER_API_KEY: sk-or-v1-...
+
+本地範例（LM Studio，api_base 必填，無預設值）：
+
+  provider: lm_studio
+  model: local-model
+  api_base: http://localhost:1234/v1
+
+設定檔路徑：~/.config/hba/config.yaml（機器層，適合放 key）。
+專案層 ./hba.yaml 可疊加偏好設定（不建議放 key，見 env: 區段的注入限制）。"""
+
+
+def _read_yaml_file(path: Path) -> Dict[str, Any]:
+    """讀取單一 YAML 檔，回傳完整 dict（含 provider/model/api_base 與 env: 區段）。
+
+    檔案不存在時回傳空 dict；YAML 解析失敗則拋出附檔案路徑的 ValueError；
+    頂層非 mapping 時視同空設定。
     """
     if not path.is_file():
         return {}
@@ -46,11 +78,32 @@ def _read_yaml_settings(path: Path) -> Dict[str, Any]:
     if not isinstance(raw, dict):
         return {}
 
+    return raw
+
+
+def _extract_settings(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """從單一 YAML 檔的完整 dict 中抽出 provider/model/api_base 三個 key。"""
     return {key: raw[key] for key in _SETTINGS_KEYS if key in raw}
 
 
+def _inject_env(raw: Dict[str, Any]) -> None:
+    """把 raw 的 env: 區段注入 os.environ（setdefault，不覆寫既有環境變數）。"""
+    env_section = raw.get("env")
+    if not isinstance(env_section, dict):
+        return
+    for key, value in env_section.items():
+        os.environ.setdefault(str(key), str(value))
+
+
 def load_provider_settings(explicit_path: Optional[str] = None) -> Dict[str, Any]:
-    """讀取 provider 設定：home 層設定檔，再由 explicit_path（若有）逐 key 覆蓋。
+    """四層合併讀取 provider 設定：內建預設 < home 層 < 專案層 < --config 顯式檔。
+
+    逐 key 淺合併（後面的層覆寫前面的層）。同時處理 `env:` 區段：
+    - home 層與 --config 顯式檔的 `env:` 會注入 os.environ（setdefault）。
+    - 專案層（./hba.yaml）的 `env:` 印警告並忽略，不注入——機制強制的安全設計，
+      理由見 docs/adr/0001-provider-config.md Consequences。
+    - 當最終 provider 是雲端 provider、api_base 來自專案層、而該 provider 的
+      key 是由 home 層 env: 注入時，印醒目警告（端點導流外洩防護）。
 
     Args:
         explicit_path: `--config` 指定的檔案路徑（可為 None）。
@@ -58,37 +111,78 @@ def load_provider_settings(explicit_path: Optional[str] = None) -> Dict[str, Any
     Returns:
         只含 provider/model/api_base 三個 key 的 dict（缺者不存在，非 None）。
     """
-    settings = _read_yaml_settings(_HOME_CONFIG_PATH)
+    home_raw = _read_yaml_file(_HOME_CONFIG_PATH)
+    project_raw = _read_yaml_file(_PROJECT_CONFIG_PATH)
+    explicit_raw = _read_yaml_file(Path(explicit_path)) if explicit_path else {}
 
-    if explicit_path:
-        explicit = _read_yaml_settings(Path(explicit_path))
-        settings.update(explicit)
+    settings: Dict[str, Any] = dict(_BUILTIN_DEFAULTS)
+    sources: Dict[str, str] = {}
+    for layer_name, raw in (("home", home_raw), ("project", project_raw), ("explicit", explicit_raw)):
+        for key, value in _extract_settings(raw).items():
+            settings[key] = value
+            sources[key] = layer_name
 
-    if _PROJECT_CONFIG_PATH.exists():
-        print("[Config] A0 階段不讀專案層設定（./hba.yaml）")
+    # env: 注入——僅 home 層與 --config 顯式檔生效。
+    _inject_env(home_raw)
+    _inject_env(explicit_raw)
+
+    if "env" in project_raw:
+        print(
+            "[Config] 警告：專案層設定檔（./hba.yaml）出現 'env:' 區段，已忽略，不注入環境變數。"
+            "若專案層能設定環境變數，惡意的專案設定檔可能把 home 層的 API key 導向攻擊者端點；"
+            "請把 API key 放在 ~/.config/hba/config.yaml 的 env: 區段。"
+        )
+
+    # api_base 跨層警告：雲端 provider 的 api_base 來自專案層，且該 provider 的
+    # key 是由 home 層 env: 注入（而非 shell 既有環境變數）時，該 key 會被送往
+    # 專案層指定的端點——提示醒目警告，但不阻擋執行（殘留風險，見 ADR）。
+    final_provider = settings.get("provider")
+    env_key_name = _CLOUD_PROVIDER_ENV_KEYS.get(final_provider)
+    home_env_keys = home_raw.get("env") if isinstance(home_raw.get("env"), dict) else {}
+    if env_key_name and sources.get("api_base") == "project" and env_key_name in home_env_keys:
+        print(
+            f"[Config] ⚠️ 警告：api_base 來自專案層設定檔（./hba.yaml），"
+            f"而 provider '{final_provider}' 的金鑰（{env_key_name}）由 home 層 env: 注入。"
+            f"這把金鑰會被送往專案層指定的端點——請確認該 api_base 可信，"
+            f"否則移除專案層的 api_base 或改用 --config 顯式指定。"
+        )
 
     return settings
 
 
-def resolve_llm(cli_model: Optional[str], settings: Dict[str, Any]) -> Tuple[str, Optional[str]]:
-    """組合 LiteLLM 模型字串與 api_base。
+def resolve_llm(
+    cli_model: Optional[str],
+    settings: Dict[str, Any],
+    cli_provider: Optional[str] = None,
+) -> Tuple[str, Optional[str]]:
+    """組合 LiteLLM 模型字串與 api_base，並做啟動期驗證。
 
     Args:
         cli_model: 使用者透過 `--model` 顯式指定的值；None 表示未指定。
         settings: load_provider_settings() 的回傳值。
+        cli_provider: 使用者透過 `--provider` 顯式指定的值；None 表示未指定，
+            沿用 settings 中的 provider。
 
     Returns:
         (litellm_model_string, api_base)
 
     Raises:
-        ValueError: settings 缺少 provider 或 model（且 cli_model 亦未提供）。
+        ValueError: 缺 provider 或 model（附完整引導訊息）；
+            provider 為 lm_studio 但缺 api_base。
     """
-    provider = settings.get("provider")
+    provider = cli_provider if cli_provider is not None else settings.get("provider")
     model = cli_model if cli_model is not None else settings.get("model")
 
     if not provider or not model:
-        raise ValueError("請在 ~/.config/hba/config.yaml 設定 provider 與 model")
+        raise ValueError(_GUIDANCE_MESSAGE)
 
     provider = _PROVIDER_NORMALIZATION.get(provider, provider)
+    api_base = settings.get("api_base")
 
-    return f"{provider}/{model}", settings.get("api_base")
+    if provider == "lm_studio" and not api_base:
+        raise ValueError("lm_studio 需要 api_base（例：http://localhost:1234/v1）")
+
+    if provider not in _KNOWN_PROVIDERS:
+        print(f"[Config] 警告：未知 provider '{provider}'，已跳過啟動期驗證，原樣傳給 LiteLLM")
+
+    return f"{provider}/{model}", api_base

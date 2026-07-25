@@ -14,6 +14,7 @@ import yaml
 
 from evals.run_baseline import (
     build_aggregate,
+    build_pass_k_stats,
     build_result_document,
     fetch_videos,
     load_golden_set,
@@ -410,6 +411,78 @@ class TestBuildAggregate:
         assert agg["vmaf_qualified_ratio"] == pytest.approx(1.0)
 
 
+# ── build_pass_k_stats（--repeat N / Pass^k vs Pass@k） ──────────────────
+
+
+class TestBuildPassKStats:
+    def test_all_pass_every_repeat_hat_k_and_at_k_both_one(self):
+        repeats = [
+            [make_video_result("a", early_exit=True), make_video_result("b", early_exit=True)],
+            [make_video_result("a", early_exit=True), make_video_result("b", early_exit=True)],
+            [make_video_result("a", early_exit=True), make_video_result("b", early_exit=True)],
+        ]
+        stats = build_pass_k_stats(repeats)
+        assert stats["k"] == 3
+        assert stats["pass_hat_k_ratio"] == pytest.approx(1.0)
+        assert stats["pass_at_k_ratio"] == pytest.approx(1.0)
+
+    def test_none_pass_any_repeat_hat_k_and_at_k_both_zero(self):
+        repeats = [
+            [make_video_result("a", early_exit=False), make_video_result("b", early_exit=False)],
+            [make_video_result("a", early_exit=False), make_video_result("b", early_exit=False)],
+        ]
+        stats = build_pass_k_stats(repeats)
+        assert stats["pass_hat_k_ratio"] == pytest.approx(0.0)
+        assert stats["pass_at_k_ratio"] == pytest.approx(0.0)
+
+    def test_partial_pass_diverges_hat_k_from_at_k(self):
+        """'a' 每次都過（hat_k 與 at_k 都算）；'b' 只有一次過（只有 at_k 算，hat_k 不算）；
+        'c' 從未過（兩者都不算）。5 次重複中：hat_k = 1/3，at_k = 2/3。"""
+        repeats = [
+            [
+                make_video_result("a", early_exit=True),
+                make_video_result("b", early_exit=False),
+                make_video_result("c", early_exit=False),
+            ],
+            [
+                make_video_result("a", early_exit=True),
+                make_video_result("b", early_exit=True),
+                make_video_result("c", early_exit=False),
+            ],
+            [
+                make_video_result("a", early_exit=True),
+                make_video_result("b", early_exit=False),
+                make_video_result("c", early_exit=False),
+            ],
+        ]
+        stats = build_pass_k_stats(repeats)
+        assert stats["k"] == 3
+        assert stats["pass_hat_k_ratio"] == pytest.approx(1 / 3)
+        assert stats["pass_at_k_ratio"] == pytest.approx(2 / 3)
+
+    def test_error_in_any_repeat_counts_as_fail_for_that_repeat(self):
+        repeats = [
+            [make_video_result("a", early_exit=True)],
+            [make_video_result("a", early_exit=True, error="ffmpeg 炸了")],
+        ]
+        stats = build_pass_k_stats(repeats)
+        assert stats["pass_hat_k_ratio"] == pytest.approx(0.0)  # 第 2 次有 error，全過失敗
+        assert stats["pass_at_k_ratio"] == pytest.approx(1.0)  # 第 1 次成功
+
+    def test_empty_repeats_returns_none_ratios(self):
+        stats = build_pass_k_stats([])
+        assert stats["pass_hat_k_ratio"] is None
+        assert stats["pass_at_k_ratio"] is None
+        assert stats["k"] == 0
+
+    def test_single_repeat_mirrors_dual_qualified(self):
+        repeats = [[make_video_result("a", early_exit=True), make_video_result("b", early_exit=False)]]
+        stats = build_pass_k_stats(repeats)
+        assert stats["k"] == 1
+        assert stats["pass_hat_k_ratio"] == pytest.approx(0.5)
+        assert stats["pass_at_k_ratio"] == pytest.approx(0.5)
+
+
 # ── build_result_document ───────────────────────────────────────────────
 
 
@@ -428,6 +501,42 @@ class TestBuildResultDocument:
         assert doc["auto_loop_max"] == 2
         assert "只量 preview" in doc["scope_note"]
         assert doc["aggregate"]["evaluated_count"] == 1
+
+    def test_without_repeats_pass_k_mirrors_dual_qualified(self):
+        """N=1（不傳 repeats）時 Pass^k / Pass@k 退化為 dual_qualified_ratio。"""
+        video_results = [make_video_result("a", early_exit=True, rounds=[{"compression_pct": 40.0}])]
+        doc = build_result_document(
+            model="m",
+            auto_loop_max=2,
+            vmaf_threshold=85,
+            preview_duration_s=60,
+            video_results=video_results,
+        )
+        agg = doc["aggregate"]
+        assert agg["pass_hat_k_ratio"] == agg["dual_qualified_ratio"]
+        assert agg["pass_at_k_ratio"] == agg["dual_qualified_ratio"]
+        assert agg["k"] == 1
+        assert doc["repeats"] == [video_results]
+
+    def test_with_repeats_computes_pass_k_from_all_runs(self):
+        repeats = [
+            [make_video_result("a", early_exit=True), make_video_result("b", early_exit=False)],
+            [make_video_result("a", early_exit=True), make_video_result("b", early_exit=True)],
+        ]
+        flattened = [v for run in repeats for v in run]
+        doc = build_result_document(
+            model="m",
+            auto_loop_max=2,
+            vmaf_threshold=85,
+            preview_duration_s=60,
+            video_results=flattened,
+            repeats=repeats,
+        )
+        agg = doc["aggregate"]
+        assert agg["k"] == 2
+        assert agg["pass_hat_k_ratio"] == pytest.approx(0.5)  # 只有 'a' 每次都過
+        assert agg["pass_at_k_ratio"] == pytest.approx(1.0)  # 'a'/'b' 都至少過一次
+        assert doc["repeats"] == repeats
 
 
 # ── render_summary_md / regenerate_summary ──────────────────────────────
@@ -455,6 +564,39 @@ class TestRenderSummaryMd:
         md = render_summary_md([])
         assert "VMAF 達標比例" in md
         assert "雙達標比例" in md
+        assert "Pass^k" in md
+
+    def test_pass_k_column_shows_k_1_when_no_repeats(self):
+        doc = build_result_document(
+            model="model-a",
+            auto_loop_max=2,
+            vmaf_threshold=85,
+            preview_duration_s=60,
+            video_results=[make_video_result("a", early_exit=True, rounds=[{"compression_pct": 40.0}])],
+            now=datetime(2026, 7, 25, 10, 0, 0),
+        )
+        md = render_summary_md([doc])
+        assert "(k=1)" in md
+
+    def test_pass_k_column_shows_repeat_count(self):
+        """'a' 3 次全過（算入 hat_k），'b' 只在最後一次過（不算入 hat_k）→ hat_k = 1/2 = 50.0%。"""
+        repeats = [
+            [make_video_result("a", early_exit=True), make_video_result("b", early_exit=False)],
+            [make_video_result("a", early_exit=True), make_video_result("b", early_exit=False)],
+            [make_video_result("a", early_exit=True), make_video_result("b", early_exit=True)],
+        ]
+        doc = build_result_document(
+            model="model-a",
+            auto_loop_max=2,
+            vmaf_threshold=85,
+            preview_duration_s=60,
+            video_results=[v for run in repeats for v in run],
+            repeats=repeats,
+            now=datetime(2026, 7, 25, 10, 0, 0),
+        )
+        md = render_summary_md([doc])
+        assert "(k=3)" in md
+        assert "50.0% (k=3)" in md  # pass_hat_k_ratio = 1/2
 
     def test_qualified_ratio_columns_rendered_as_percent(self):
         doc = build_result_document(

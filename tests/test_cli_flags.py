@@ -13,6 +13,7 @@ from cli.flags import (
     params_file,
     preview,
     prompt,
+    provider,
     verify,
     vmaf,
     vmaf_feedback,
@@ -137,6 +138,23 @@ class TestModel:
         model.add_to(p)
         args = p.parse_args(["--model", "claude-3"])
         assert args.model == "claude-3"
+
+
+# ── provider ──────────────────────────────────────────────────────────────────
+
+
+class TestProvider:
+    def test_default_is_none(self):
+        p = make_parser()
+        provider.add_to(p)
+        args = p.parse_args([])
+        assert args.provider is None
+
+    def test_override_via_cli(self):
+        p = make_parser()
+        provider.add_to(p)
+        args = p.parse_args(["--provider", "lm_studio"])
+        assert args.provider == "lm_studio"
 
 
 # ── prompt ────────────────────────────────────────────────────────────────────
@@ -341,14 +359,18 @@ class TestComposed:
         auto_loop.add_to(p, run_mode=True)
         preview.add_to(p, include_toggle=False)
         model.add_to(p)
+        provider.add_to(p)
         prompt.add_to(p)
 
-        args = p.parse_args(["--vmaf", "5", "--auto-loop", "3", "--model", "gpt-4o", "-p", "test"])
+        args = p.parse_args(
+            ["--vmaf", "5", "--auto-loop", "3", "--model", "gpt-4o", "--provider", "openrouter", "-p", "test"]
+        )
         assert args.ffmpeg is False
         assert args.vmaf == 5
         assert args.auto_loop == 3
         assert args.preview_duration == 30
         assert args.model == "gpt-4o"
+        assert args.provider == "openrouter"
         assert args.prompt == "test"
 
     def test_legacy_parser_composition(self):
@@ -362,6 +384,7 @@ class TestComposed:
         yes.add_to(p)
         vmaf_feedback.add_to(p)
         model.add_to(p)
+        provider.add_to(p)
         auto_loop.add_to(p)
         prompt.add_to(p)
         params_file.add_to(p)
@@ -380,6 +403,8 @@ class TestComposed:
                 "vmaf.json",
                 "--model",
                 "gpt-4o",
+                "--provider",
+                "lm_studio",
                 "--auto-loop",
                 "2",
                 "-p",
@@ -397,6 +422,7 @@ class TestComposed:
         assert args.yes is True
         assert args.vmaf_feedback == "vmaf.json"
         assert args.model == "gpt-4o"
+        assert args.provider == "lm_studio"
         assert args.auto_loop == 2
         assert args.prompt == "test prompt"
         assert args.params_file == "params.json"
@@ -412,6 +438,7 @@ class TestComposed:
         yes.add_to(p)
         vmaf_feedback.add_to(p)
         model.add_to(p)
+        provider.add_to(p)
         auto_loop.add_to(p)
         prompt.add_to(p)
         params_file.add_to(p)
@@ -426,6 +453,7 @@ class TestComposed:
         assert args.yes is False
         assert args.vmaf_feedback is None
         assert args.model is None
+        assert args.provider is None
         assert args.auto_loop is None
         assert args.prompt is None
         assert args.params_file is None

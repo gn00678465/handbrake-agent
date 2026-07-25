@@ -17,6 +17,7 @@ from cli.flags import (
     params_file,
     preview,
     prompt,
+    provider,
     quality_targets,
     verify,
     version,
@@ -616,6 +617,7 @@ def _run_main():
     auto_loop.add_to(parser, run_mode=True)
     preview.add_to(parser, include_toggle=False)
     model.add_to(parser)
+    provider.add_to(parser)
     prompt.add_to(parser)
     params_file.add_to(parser)
     quality_targets.add_to(parser)
@@ -663,8 +665,9 @@ def _resolve_provider(args, parser) -> None:
 
     settings = load_provider_settings(getattr(args, "config", None))
     cli_model = args.model
+    cli_provider = getattr(args, "provider", None)
     try:
-        args.model, args.api_base = resolve_llm(cli_model, settings)
+        args.model, args.api_base = resolve_llm(cli_model, settings, cli_provider=cli_provider)
     except ValueError as e:
         parser.error(str(e))
 
@@ -806,6 +809,7 @@ def _legacy_main():
     yes.add_to(parser)
     vmaf_feedback.add_to(parser)
     model.add_to(parser)
+    provider.add_to(parser)
     auto_loop.add_to(parser)
     prompt.add_to(parser)
     params_file.add_to(parser)
