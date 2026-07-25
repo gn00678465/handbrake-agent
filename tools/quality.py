@@ -226,6 +226,36 @@ def calculate_psnr_ssim(reference_path: str, distorted_path: str) -> Dict[str, f
         raise RuntimeError(f"品質計算失敗: {e.stderr}")
 
 
+def compute_compression_pct(
+    original_bytes: int,
+    original_duration_s: float,
+    preview_bytes: int,
+    preview_duration_s: float,
+) -> float:
+    """以位元率正規化計算「壓縮率」，避免 preview 短片段直接對比全片大小造成的長度失真。
+
+    Preview 只轉碼一部分秒數，若直接拿 preview 檔案大小除以原始全片大小，數字會被
+    「片段變短」這件事主導，而非真正反映 CRF/preset 造成的壓縮效果。改以「這個 preview
+    的平均位元率，相對原始檔案位元率下降了多少」表達，與片段長度無關。
+
+    供 evals/run_baseline.py（golden set 基線）與 main.py（雙目標迴圈的候選壓縮率）共用。
+
+    Args:
+        original_bytes: 原始檔案大小（bytes）
+        original_duration_s: 原始檔案時長（秒）
+        preview_bytes: preview 輸出檔案大小（bytes）
+        preview_duration_s: preview 輸出檔案時長（秒）
+
+    Returns:
+        壓縮率（百分比，0-100）；輸入不合法（duration/size 為零或負）時回傳 0.0。
+    """
+    if original_duration_s <= 0 or preview_duration_s <= 0 or original_bytes <= 0:
+        return 0.0
+    original_bitrate = original_bytes / original_duration_s
+    preview_bitrate = preview_bytes / preview_duration_s
+    return max(0.0, (1 - preview_bitrate / original_bitrate) * 100)
+
+
 def diagnose_vmaf_params(vmaf_json_path: str) -> Dict[str, Any]:
     """
     讀取 vmaf.json 的 sub-metrics，診斷品質問題並給出具體的參數調整建議。

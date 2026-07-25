@@ -3,7 +3,7 @@ import json
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from tqdm import tqdm
 
@@ -17,6 +17,7 @@ from cli.flags import (
     params_file,
     preview,
     prompt,
+    quality_targets,
     verify,
     version,
     vmaf,
@@ -27,13 +28,59 @@ from tools.ai_analyzer import analyze_video
 from tools.quality import (
     calculate_psnr_ssim,
     calculate_vmaf,
+    compute_compression_pct,
     diagnose_vmaf_params,
     evaluate_quality,
 )
 from tools.transcoder import transcode_with_ffmpeg, transcode_with_handbrake
 from tools.video_info import get_video_info_ffprobe
 
-VMAF_GOOD_THRESHOLD = 85  # VMAF 達到此分數視為品質良好，儲存參數並提前停止 auto-loop
+VMAF_GOOD_THRESHOLD = 85  # VMAF 達到此分數視為品質良好；同時是 --vmaf-target 的預設值來源
+DEFAULT_SIZE_TARGET = 30  # 壓縮率達此百分比視為達標；同時是 --size-target 的預設值來源
+
+
+def select_best_candidate(
+    candidates: List[Dict[str, Any]],
+    vmaf_target: float,
+    size_target: float,
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """從參數搜尋迴圈累積的候選中，依三層規則選出「最佳結果」（CONTEXT.md 定義）。
+
+    候選 = 一輪的產出，至少含 "vmaf" 與 "compression_pct" 兩個 key。
+
+    三層規則（附錄 B 決議 7）：
+      1. 有雙達標（VMAF ≥ vmaf_target 且 compression_pct ≥ size_target）者 → 採用之
+         （早退時即該候選，此層至多一個）。
+      2. 無雙達標但有 VMAF 合格者 → 其中壓縮率最高者，標記 "壓縮未達標"。
+      3. 全部 VMAF 不合格 → VMAF 最高者，標記 "品質未達標"。
+
+    Returns:
+        (選中的候選, 標記字串或 None)；candidates 為空時回傳 (None, None)。
+    """
+    if not candidates:
+        return None, None
+
+    dual_qualified = [
+        c for c in candidates if _is_dual_qualified(c["vmaf"], c["compression_pct"], vmaf_target, size_target)
+    ]
+    if dual_qualified:
+        return dual_qualified[0], None
+
+    vmaf_qualified = [c for c in candidates if c["vmaf"] >= vmaf_target]
+    if vmaf_qualified:
+        return max(vmaf_qualified, key=lambda c: c["compression_pct"]), "壓縮未達標"
+
+    return max(candidates, key=lambda c: c["vmaf"]), "品質未達標"
+
+
+def _is_dual_qualified(vmaf_score: float, compression_pct: float, vmaf_target: float, size_target: float) -> bool:
+    """雙目標達標判定：CONTEXT.md「達標」詞條——VMAF 與壓縮率須同時達門檻，缺一不可。"""
+    return vmaf_score >= vmaf_target and compression_pct >= size_target
+
+
+def _params_fingerprint(params: Dict[str, Any]) -> Tuple[Any, Any, Any]:
+    """取得參數指紋 (crf, preset, resolution)，供「重複參數指紋」防護欄比對連續兩輪是否相同。"""
+    return (params.get("recommended_crf"), params.get("preset"), params.get("resolution"))
 
 
 class VideoTranscoder:
@@ -288,8 +335,8 @@ class VideoTranscoder:
 def _run_workflow(args):
     """
     完整工作流程：
-      Phase 1 - Auto-loop preview + VMAF 取得最佳參數
-      Phase 2 - 使用最佳參數完整轉檔 + 品質驗證
+      Phase 1 - Auto-loop preview + VMAF 取得候選，依雙目標規則選出最佳結果
+      Phase 2 - 使用最佳候選的參數完整轉檔 + 品質驗證
       Phase 3 - 清理 preview、params、vmaf json 暫存檔案
     """
     transcoder = VideoTranscoder()
@@ -301,6 +348,13 @@ def _run_workflow(args):
     preview_files: list = []
     vmaf_json_files: list = []
     params_json_files: list = []
+
+    # Phase 1 累積的候選（雙目標選擇規則的輸入）與其衍生狀態
+    candidates: List[Dict[str, Any]] = []
+    best_candidate: Optional[Dict[str, Any]] = None
+    selection_mark: Optional[str] = None
+    early_exit = False
+    ai_failure_note: Optional[str] = None
 
     # 讀取 --params-file (若提供則跳過 Phase 1)
     best_params = None
@@ -317,10 +371,24 @@ def _run_workflow(args):
     if not best_params:
         print(f"\n{'=' * 60}")
         print(f"[Run] Phase 1: 自動迭代尋找最佳參數（最多 {max_loop} 次）")
+        print(
+            f"[Run] 達標門檻：VMAF ≥ {args.vmaf_target} 且壓縮率 ≥ {args.size_target}%"
+            f"（min-vmaf-gain={args.min_vmaf_gain}）"
+        )
         print(f"{'=' * 60}")
+
+        # 原始影片資訊，用於計算每輪候選的壓縮率（compute_compression_pct 需要原始 bitrate 為基準）
+        try:
+            original_duration_s = get_video_info_ffprobe(str(input_path)).get("duration", 0.0)
+        except Exception as e:
+            print(f"[Run] 無法取得原始影片資訊，壓縮率將計為 0：{e}")
+            original_duration_s = 0.0
+        original_bytes = input_path.stat().st_size if input_path.exists() else 0
 
         current_vmaf_json = None
         prev_vmaf = None
+        prev_fingerprint = None
+        fail_streak = 0
 
         for iteration in range(1, max_loop + 1):
             print(f"\n[Run] 第 {iteration}/{max_loop} 次迭代")
@@ -353,6 +421,19 @@ def _run_workflow(args):
                 or {}
             )
 
+            # 防護欄：連續失敗斷路器。process_video 回 {} 代表該輪未產出可用結果
+            # （AI 分析失敗、編碼已是 H.265、使用者取消或轉碼失敗），連續 2 次即中止
+            # 該影片的迴圈，不再打第 3 次。
+            if not result:
+                fail_streak += 1
+                print(f"[Run] 第 {iteration} 次迭代未取得結果")
+                if fail_streak >= 2:
+                    ai_failure_note = "AI 分析連續失敗"
+                    print(f"[Run] {ai_failure_note}，中止本影片的迭代")
+                    break
+                continue
+            fail_streak = 0
+
             # 追蹤此輪產生的暫存檔
             out = result.get("output_path")
             if out and Path(out).exists():
@@ -367,23 +448,73 @@ def _run_workflow(args):
             if pj:
                 params_json_files.append(pj)
 
-            # 持續更新最佳參數（取最後一輪的 AI 建議）
-            if result.get("params"):
-                best_params = result["params"]
-
+            params = result.get("params") or {}
             loop_vmaf = (result.get("quality_scores") or {}).get("vmaf", 0)
-            print(f"\n[Run] 第 {iteration} 次 VMAF: {loop_vmaf:.2f}")
 
-            if loop_vmaf >= VMAF_GOOD_THRESHOLD:
-                print(f"[Run] VMAF {loop_vmaf:.2f} 已達目標 {VMAF_GOOD_THRESHOLD}，停止迭代")
+            # 計算此輪候選的壓縮率（preview 檔 vs 原始檔，位元率正規化）
+            compression_pct = 0.0
+            if out and Path(out).exists():
+                try:
+                    preview_bytes = Path(out).stat().st_size
+                    preview_duration_actual = get_video_info_ffprobe(out).get("duration", 0.0)
+                    compression_pct = compute_compression_pct(
+                        original_bytes, original_duration_s, preview_bytes, preview_duration_actual
+                    )
+                except Exception as e:
+                    print(f"[Run] 無法計算此輪壓縮率: {e}")
+
+            candidates.append(
+                {
+                    "round": iteration,
+                    "params": params,
+                    "vmaf": loop_vmaf,
+                    "compression_pct": compression_pct,
+                }
+            )
+
+            print(f"\n[Run] 第 {iteration} 次 VMAF: {loop_vmaf:.2f}，壓縮率: {compression_pct:.1f}%")
+
+            if _is_dual_qualified(loop_vmaf, compression_pct, args.vmaf_target, args.size_target):
+                print(f"[Run] VMAF {loop_vmaf:.2f} 與壓縮率 {compression_pct:.1f}% 皆達標，停止迭代")
+                early_exit = True
                 break
 
-            if prev_vmaf is not None and abs(loop_vmaf - prev_vmaf) < 5:
+            # 防護欄：重複參數指紋。模型連續兩輪建議同一組 (crf, preset, resolution)
+            # 是 no-progress loop 的明確信號，提前結束迴圈（仍會走下方的最佳結果選擇）。
+            fingerprint = _params_fingerprint(params)
+            if prev_fingerprint is not None and fingerprint == prev_fingerprint:
+                print("[Run] 模型建議未變化，提前結束迴圈")
+                break
+            prev_fingerprint = fingerprint
+
+            if prev_vmaf is not None and abs(loop_vmaf - prev_vmaf) < args.min_vmaf_gain:
                 delta = abs(loop_vmaf - prev_vmaf)
-                print(f"[Run] VMAF 改善幅度不足（{prev_vmaf:.2f} → {loop_vmaf:.2f}，差距 {delta:.2f} < 5），停止迭代")
+                print(
+                    f"[Run] VMAF 改善幅度不足（{prev_vmaf:.2f} → {loop_vmaf:.2f}，"
+                    f"差距 {delta:.2f} < {args.min_vmaf_gain}），停止迭代"
+                )
                 break
 
             prev_vmaf = loop_vmaf
+
+        # 依三層規則從累積候選中選出最佳結果（CONTEXT.md「最佳結果」定義）
+        best_candidate, selection_mark = select_best_candidate(candidates, args.vmaf_target, args.size_target)
+        if best_candidate is None:
+            if ai_failure_note:
+                print(f"[Run] {ai_failure_note}")
+            print("[Run] 無法取得轉碼參數，中止工作流程")
+            return
+
+        best_params = best_candidate["params"]
+        mark_text = f"，標記：{selection_mark}" if selection_mark else ""
+        print(
+            f"\n[Run] Phase 1 選定候選：第 {best_candidate['round']} 輪"
+            f"（VMAF {best_candidate['vmaf']:.2f}，壓縮率 {best_candidate['compression_pct']:.1f}%）{mark_text}"
+        )
+        if ai_failure_note:
+            print(f"[Run] {ai_failure_note}")
+        if selection_mark == "壓縮未達標" and not early_exit:
+            print(f"[Run] 提示：壓縮目標 {args.size_target}% 可能過高，可用 --size-target 調整")
 
     if not best_params:
         print("[Run] 無法取得轉碼參數，中止工作流程")
@@ -393,18 +524,6 @@ def _run_workflow(args):
     print(f"\n{'=' * 60}")
     print("[Run] Phase 2: 使用最佳參數進行完整轉檔")
     print(f"{'=' * 60}")
-
-    # 若 Phase 1 有儲存 params_file（VMAF ≥ {VMAF_GOOD_THRESHOLD}），從檔案讀取以確認參數正確寫入
-    # 否則直接使用記憶體中的 best_params
-    params_for_phase2 = best_params
-    if params_json_files:
-        try:
-            with open(params_json_files[-1], "r", encoding="utf-8") as f:
-                params_for_phase2 = json.load(f)
-            print(f"[Run] 讀取已驗證參數：{params_json_files[-1]}")
-            print(f"  CRF: {params_for_phase2.get('recommended_crf')}  Preset: {params_for_phase2.get('preset')}")
-        except Exception as e:
-            print(f"[Run] 無法讀取參數檔，使用記憶體中的參數: {e}")
 
     output_path = str(input_path.parent / f"{input_path.stem}_h265{input_path.suffix}")
 
@@ -419,7 +538,7 @@ def _run_workflow(args):
             auto_confirm=True,
             model=args.model,
             extra_prompt=getattr(args, "prompt", None),
-            params_override=params_for_phase2,
+            params_override=best_params,
             vmaf_subsample=vmaf_subsample,
             api_base=args.api_base,
         )
@@ -445,8 +564,34 @@ def _run_workflow(args):
     print("[Run] 工作流程完成！")
     print(f"[Run] 輸出檔案: {output_path}")
     final_vmaf = (final_result.get("quality_scores") or {}).get("vmaf", 0)
+    validation_mark = None
     if final_vmaf:
         print(f"[Run] 最終品質 VMAF: {final_vmaf:.2f}")
+        if final_vmaf < args.vmaf_target:
+            gap = args.vmaf_target - final_vmaf
+            preview_hint = f"（Phase 1 preview 預期 VMAF {best_candidate['vmaf']:.2f}）" if best_candidate else ""
+            action = (
+                f"可用 --params-file {params_json_files[-1]} 手動降 CRF 重跑"
+                if params_json_files
+                else "可降低 CRF 或調整 --vmaf-target 後手動重跑（搭配 --params-file 可略過 AI 分析）"
+            )
+            print(f"\n{'!' * 60}")
+            print(f"[Run] 警告：全片 VMAF {final_vmaf:.2f} 未達目標 {args.vmaf_target}（差距 {gap:.2f}）{preview_hint}")
+            print("[Run] preview 為多段採樣，全片分數可能因此偏移")
+            print(f"[Run] 建議動作：{action}")
+            print(f"{'!' * 60}")
+            validation_mark = "全片驗證未達標"
+
+    if best_candidate:
+        mark_text = f"，標記：{selection_mark}" if selection_mark else ""
+        print(
+            f"[Run] Phase 1 最佳候選：第 {best_candidate['round']} 輪"
+            f"（VMAF {best_candidate['vmaf']:.2f}，壓縮率 {best_candidate['compression_pct']:.1f}%）{mark_text}"
+        )
+    if ai_failure_note:
+        print(f"[Run] 摘要標記：{ai_failure_note}")
+    if validation_mark:
+        print(f"[Run] 摘要標記：{validation_mark}")
     print(f"{'=' * 60}")
 
 
@@ -473,6 +618,7 @@ def _run_main():
     model.add_to(parser)
     prompt.add_to(parser)
     params_file.add_to(parser)
+    quality_targets.add_to(parser)
     config.add_to(parser)
     version.add_to(parser)
     args = parser.parse_args()
@@ -598,8 +744,8 @@ def _legacy_process_one(
                 print(f"\n[Auto Loop] 第 {iteration} 次完成，未取得 vmaf.json")
 
             loop_vmaf = (result.get("quality_scores") or {}).get("vmaf", 0)
-            if loop_vmaf >= VMAF_GOOD_THRESHOLD:
-                print(f"\n[Auto Loop] VMAF {loop_vmaf:.2f} 已達目標 {VMAF_GOOD_THRESHOLD}，提前停止迭代")
+            if loop_vmaf >= args.vmaf_target:
+                print(f"\n[Auto Loop] VMAF {loop_vmaf:.2f} 已達目標 {args.vmaf_target}，提前停止迭代")
                 if result.get("params_path"):
                     print(f"[Auto Loop] 最佳參數已儲存：{result['params_path']}")
                 break
@@ -663,6 +809,7 @@ def _legacy_main():
     auto_loop.add_to(parser)
     prompt.add_to(parser)
     params_file.add_to(parser)
+    quality_targets.add_to(parser)
     version.add_to(parser)
     args = parser.parse_args()
 

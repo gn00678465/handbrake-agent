@@ -59,11 +59,14 @@ sys.path.insert(0, str(REPO_ROOT))
 from cli.provider_config import load_provider_settings, resolve_llm  # noqa: E402
 from main import VMAF_GOOD_THRESHOLD, VideoTranscoder  # noqa: E402
 from tools.ai_analyzer import get_fallback_count, reset_fallback_count  # noqa: E402
+from tools.quality import compute_compression_pct  # noqa: E402
 from tools.video_info import get_video_info_ffprobe  # noqa: E402
 
 GOLDEN_SET_PATH = REPO_ROOT / "evals" / "golden_set.yaml"
 VIDEOS_DIR = REPO_ROOT / "evals" / "videos"
 RESULTS_DIR = REPO_ROOT / "evals" / "results"
+
+DEFAULT_SIZE_TARGET = 30.0  # 早退所需的最低壓縮率（百分比），同 main.py 的 --size-target 預設值
 
 ALLOWED_CATEGORIES = {"動畫", "實拍", "高動態", "低位元率", "已壓過"}
 
@@ -242,30 +245,8 @@ def fetch_videos(
     return status
 
 
-# ── 壓縮率計算（純函式，可測） ─────────────────────────────────────────────
-
-
-def compute_compression_pct(
-    original_bytes: int,
-    original_duration_s: float,
-    preview_bytes: int,
-    preview_duration_s: float,
-) -> float:
-    """以位元率正規化計算「壓縮率」，避免 preview 短片段直接對比全片大小造成的長度失真。
-
-    Preview 只轉碼 --preview-duration 秒，若直接拿 preview 檔案大小除以原始全片大小，
-    數字會被「片段變短」這件事主導，而非真正反映 CRF/preset 造成的壓縮效果。改以
-    「這個 preview 的平均位元率，相對原始檔案位元率下降了多少」表達，與片段長度無關。
-
-    Returns:
-        壓縮率（百分比，0-100）；輸入不合法（duration/size 為零或負）時回傳 0.0。
-    """
-    if original_duration_s <= 0 or preview_duration_s <= 0 or original_bytes <= 0:
-        return 0.0
-    original_bitrate = original_bytes / original_duration_s
-    preview_bitrate = preview_bytes / preview_duration_s
-    return max(0.0, (1 - preview_bitrate / original_bitrate) * 100)
-
+# ── 壓縮率計算：compute_compression_pct 已搬到 tools/quality.py（main.py 的雙目標迴圈
+# 也需要它，避免 evals/ 與 main.py 各自維護一份），此處僅 re-export 供既有 import 相容。
 
 # ── 檔名 sanitize（純函式，可測） ───────────────────────────────────────────
 
@@ -283,14 +264,20 @@ def sanitize_model_for_filename(model: str) -> str:
 def build_aggregate(video_results: List[Dict[str, Any]], vmaf_threshold: float) -> Dict[str, Any]:
     """把逐支影片的結果彙整成附錄 A/B 要的決策數字。
 
+    `early_exit`（見 `run_video_search`）自附錄 B 決議 7 起改為雙目標語意
+    （VMAF ≥ vmaf_threshold **且** compression_pct ≥ size_target）。因此：
+      - unmet_ratio / dual_qualified_ratio：雙目標語意，兩者互補（unmet = 1 - dual_qualified）。
+      - vmaf_qualified_ratio：舊的單目標語意（任一輪 VMAF ≥ vmaf_threshold 即算，不看壓縮率），
+        保留以便與雙目標推行前的既有基線對照，量化「只看 VMAF」與「雙目標」的差距。
+
     Args:
         video_results: 每個元素是一支影片的結果 dict，格式見 `run_video_search` 的回傳值
             （至少含 id、rounds、early_exit、fallback_count、elapsed_s；失敗的影片含 error）。
-        vmaf_threshold: 判定「達標」的 VMAF 門檻（未達標比例的分母排除失敗影片）。
+        vmaf_threshold: 判定「VMAF 達標」的門檻（未達標比例的分母排除失敗影片）。
 
     Returns:
-        聚合結果 dict：evaluated_count、unmet_count、unmet_ratio、
-        early_exit_compression_pct（{min,median,max,n} 或 None）、
+        聚合結果 dict：evaluated_count、unmet_count、unmet_ratio、vmaf_qualified_ratio、
+        dual_qualified_ratio、early_exit_compression_pct（{min,median,max,n} 或 None）、
         fallback_hit_videos、total_videos、baseline_invalidated、total_elapsed_s、failed。
     """
     evaluated = [v for v in video_results if not v.get("error")]
@@ -298,6 +285,14 @@ def build_aggregate(video_results: List[Dict[str, Any]], vmaf_threshold: float) 
 
     unmet = [v for v in evaluated if not v.get("early_exit")]
     unmet_ratio = (len(unmet) / len(evaluated)) if evaluated else None
+
+    dual_qualified_count = sum(1 for v in evaluated if v.get("early_exit"))
+    dual_qualified_ratio = (dual_qualified_count / len(evaluated)) if evaluated else None
+
+    vmaf_qualified_count = sum(
+        1 for v in evaluated if any(r.get("vmaf", 0) >= vmaf_threshold for r in (v.get("rounds") or []))
+    )
+    vmaf_qualified_ratio = (vmaf_qualified_count / len(evaluated)) if evaluated else None
 
     early_exit_compressions = [
         v["rounds"][-1]["compression_pct"] for v in evaluated if v.get("early_exit") and v.get("rounds")
@@ -320,6 +315,8 @@ def build_aggregate(video_results: List[Dict[str, Any]], vmaf_threshold: float) 
         "evaluated_count": len(evaluated),
         "unmet_count": len(unmet),
         "unmet_ratio": unmet_ratio,
+        "vmaf_qualified_ratio": vmaf_qualified_ratio,
+        "dual_qualified_ratio": dual_qualified_ratio,
         "early_exit_compression_pct": compression_dist,
         "fallback_hit_videos": fallback_hit_videos,
         "total_videos": total_videos,
@@ -335,6 +332,7 @@ def build_result_document(
     vmaf_threshold: float,
     preview_duration_s: int,
     video_results: List[Dict[str, Any]],
+    size_target: float = DEFAULT_SIZE_TARGET,
     now: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """組成單次基線跑批的完整輸出文件（寫入 evals/results/*.json 的內容）。"""
@@ -344,6 +342,7 @@ def build_result_document(
         "date": now.strftime("%Y-%m-%d %H:%M:%S"),
         "auto_loop_max": auto_loop_max,
         "vmaf_threshold": vmaf_threshold,
+        "size_target": size_target,
         "preview_duration_s": preview_duration_s,
         "scope_note": SCOPE_NOTE,
         "videos": video_results,
@@ -367,8 +366,9 @@ def render_summary_md(result_docs: List[Dict[str, Any]]) -> str:
         "> fallback N > 0 的列代表該次基線混入了預設參數（CRF 23，AI 回應解析失敗時的 fallback），"
         "**該列基線作廢**，僅供除錯參考，不可作為 model swap 比較基準。",
         "",
-        "| Model | 日期 | 未達標比例 | 早退壓縮率 min/median/max | Fallback N/M | 耗時(s) | 基線狀態 |",
-        "|---|---|---|---|---|---|---|",
+        "| Model | 日期 | 未達標比例 | VMAF 達標比例(舊語意) | 雙達標比例 | 早退壓縮率 min/median/max "
+        "| Fallback N/M | 耗時(s) | 基線狀態 |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
 
     for doc in sorted(result_docs, key=lambda d: d.get("date", "")):
@@ -379,6 +379,12 @@ def render_summary_md(result_docs: List[Dict[str, Any]]) -> str:
         unmet = agg.get("unmet_ratio")
         unmet_str = f"{unmet:.1%}" if unmet is not None else "N/A"
 
+        vmaf_qualified = agg.get("vmaf_qualified_ratio")
+        vmaf_qualified_str = f"{vmaf_qualified:.1%}" if vmaf_qualified is not None else "N/A"
+
+        dual_qualified = agg.get("dual_qualified_ratio")
+        dual_qualified_str = f"{dual_qualified:.1%}" if dual_qualified is not None else "N/A"
+
         dist = agg.get("early_exit_compression_pct")
         dist_str = f"{dist['min']:.1f}% / {dist['median']:.1f}% / {dist['max']:.1f}%" if dist else "N/A（無早退）"
 
@@ -387,7 +393,10 @@ def render_summary_md(result_docs: List[Dict[str, Any]]) -> str:
         elapsed = agg.get("total_elapsed_s", 0.0)
         status = "**作廢**（混入預設參數）" if agg.get("baseline_invalidated") else "有效"
 
-        lines.append(f"| {model} | {date} | {unmet_str} | {dist_str} | {n}/{m} | {elapsed:.0f} | {status} |")
+        lines.append(
+            f"| {model} | {date} | {unmet_str} | {vmaf_qualified_str} | {dual_qualified_str} | {dist_str} "
+            f"| {n}/{m} | {elapsed:.0f} | {status} |"
+        )
 
     lines.append("")
     return "\n".join(lines)
@@ -432,12 +441,17 @@ def run_video_search(
     vmaf_subsample: int,
     videos_dir: Path,
     scratch_dir: Path,
+    size_target: float = DEFAULT_SIZE_TARGET,
 ) -> Dict[str, Any]:
     """對單支影片跑 Phase 1 式參數搜尋迴圈：preview 轉碼 + VMAF，讀回饋、記錄每輪候選。
 
     仿 main.py `_run_workflow` 的 Phase 1（見 main.py:310-380），但只跑 preview 迴圈，
     不執行 Phase 2 全片轉碼。轉碼與 VMAF 產生的暫存檔（preview 輸出、vmaf.json、params.json）
     全部寫入 scratch_dir，並在函式結束時清理，不污染 videos_dir。
+
+    早退（early_exit）語意同 main.py 的雙目標判定（附錄 B 決議 7）：VMAF ≥ vmaf_threshold
+    **且** compression_pct ≥ size_target 才算早退；只看 VMAF 的舊語意改由
+    `build_aggregate` 的 `vmaf_qualified_ratio` 另外統計，不影響此處的 early_exit。
     """
     video_path = video_local_path(entry, videos_dir)
     original_info = get_video_info_ffprobe(str(video_path))
@@ -510,7 +524,7 @@ def run_video_search(
 
             current_vmaf_json = result.get("vmaf_json_path")
 
-            if vmaf_score >= vmaf_threshold:
+            if vmaf_score >= vmaf_threshold and compression_pct >= size_target:
                 early_exit = True
                 break
     finally:
@@ -541,6 +555,7 @@ def run_baseline(
     preview_duration: int,
     vmaf_subsample: int,
     videos_dir: Path = VIDEOS_DIR,
+    size_target: float = DEFAULT_SIZE_TARGET,
 ) -> List[Dict[str, Any]]:
     """對多支影片依序跑 run_video_search；單支失敗記錄 error 後繼續，不中斷整批。"""
     transcoder = VideoTranscoder()
@@ -563,6 +578,7 @@ def run_baseline(
                     vmaf_subsample=vmaf_subsample,
                     videos_dir=videos_dir,
                     scratch_dir=scratch_dir,
+                    size_target=size_target,
                 )
             except Exception as e:
                 print(f"[Baseline] {entry['id']} 失敗：{e}")
@@ -598,7 +614,15 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         type=float,
         default=float(VMAF_GOOD_THRESHOLD),
         metavar="SCORE",
-        help="達標門檻（預設同 main.py 的 VMAF_GOOD_THRESHOLD）",
+        help="VMAF 達標門檻（預設同 main.py 的 VMAF_GOOD_THRESHOLD）",
+    )
+    parser.add_argument(
+        "--size-target",
+        type=float,
+        default=DEFAULT_SIZE_TARGET,
+        metavar="PERCENT",
+        help="壓縮率達標門檻，單位百分比（預設 30，同 main.py 的 --size-target）；"
+        "早退改為雙目標判定：VMAF 與壓縮率須同時達標",
     )
     parser.add_argument(
         "--preview-duration",
@@ -656,7 +680,10 @@ def main(argv: Optional[List[str]] = None) -> None:
             f"以下影片尚未下載或 checksum 不符：{missing_local}；請先執行 `uv run evals/run_baseline.py --fetch`"
         )
 
-    print(f"[Baseline] model={model}  auto_loop={args.auto_loop}  vmaf_threshold={args.vmaf_threshold}")
+    print(
+        f"[Baseline] model={model}  auto_loop={args.auto_loop}  "
+        f"vmaf_threshold={args.vmaf_threshold}  size_target={args.size_target}"
+    )
     print(f"[Baseline] 共 {len(selected)} 支影片：{[e['id'] for e in selected]}")
 
     video_results = run_baseline(
@@ -667,6 +694,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         vmaf_threshold=args.vmaf_threshold,
         preview_duration=args.preview_duration,
         vmaf_subsample=args.vmaf_subsample,
+        size_target=args.size_target,
     )
 
     doc = build_result_document(
@@ -675,6 +703,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         vmaf_threshold=args.vmaf_threshold,
         preview_duration_s=args.preview_duration,
         video_results=video_results,
+        size_target=args.size_target,
     )
 
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -690,7 +719,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     agg = doc["aggregate"]
     print(f"\n{'=' * 60}")
     print("[Baseline] 完成")
-    print(f"  已評估：{agg['evaluated_count']}  未達標比例：{agg['unmet_ratio']}")
+    print(f"  已評估：{agg['evaluated_count']}  未雙達標比例：{agg['unmet_ratio']}")
+    print(f"  VMAF 達標比例（舊語意）：{agg['vmaf_qualified_ratio']}  雙達標比例：{agg['dual_qualified_ratio']}")
     print(f"  fallback 命中：{agg['fallback_hit_videos']}/{agg['total_videos']}")
     if agg["failed"]:
         print(f"  失敗影片：{agg['failed']}")

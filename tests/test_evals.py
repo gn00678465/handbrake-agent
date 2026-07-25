@@ -15,7 +15,6 @@ import yaml
 from evals.run_baseline import (
     build_aggregate,
     build_result_document,
-    compute_compression_pct,
     fetch_videos,
     load_golden_set,
     regenerate_summary,
@@ -26,6 +25,7 @@ from evals.run_baseline import (
     verify_local_file,
     video_local_path,
 )
+from tools.quality import compute_compression_pct
 
 # ── fixtures ────────────────────────────────────────────────────────────────
 
@@ -228,6 +228,12 @@ class TestFetchVideos:
 
 
 class TestComputeCompressionPct:
+    def test_reexported_from_evals_run_baseline(self):
+        """compute_compression_pct 已搬到 tools/quality.py；evals.run_baseline 仍可 import 到同一物件。"""
+        import evals.run_baseline as run_baseline_module
+
+        assert run_baseline_module.compute_compression_pct is compute_compression_pct
+
     def test_half_bitrate_is_50_percent(self):
         # 原始：1000 bytes / 10s = 100 B/s；preview：500 bytes / 10s = 50 B/s → 減少 50%
         pct = compute_compression_pct(1000, 10.0, 500, 10.0)
@@ -369,6 +375,40 @@ class TestBuildAggregate:
         assert agg["unmet_ratio"] is None
         assert agg["evaluated_count"] == 0
 
+    def test_dual_qualified_ratio_mirrors_early_exit(self):
+        """dual_qualified_ratio 直接反映雙目標語意的 early_exit 比例，與 unmet_ratio 互補。"""
+        results = [
+            make_video_result("a", rounds=[{"compression_pct": 40.0, "vmaf": 90.0}], early_exit=True),
+            make_video_result("b", rounds=[{"compression_pct": 5.0, "vmaf": 90.0}], early_exit=False),
+        ]
+        agg = build_aggregate(results, vmaf_threshold=85)
+        assert agg["dual_qualified_ratio"] == pytest.approx(0.5)
+        assert agg["unmet_ratio"] == pytest.approx(0.5)
+
+    def test_vmaf_qualified_ratio_ignores_compression(self):
+        """vmaf_qualified_ratio 是舊的單目標語意：只要任一輪 VMAF 達標就算，不看壓縮率
+        （即便該影片因壓縮率不足而未雙達標 early_exit）。"""
+        results = [
+            # VMAF 90 達標，但壓縮率 5% 不足 → 未雙達標（early_exit=False），但 vmaf_qualified 算它
+            make_video_result("a", rounds=[{"compression_pct": 5.0, "vmaf": 90.0}], early_exit=False),
+            # VMAF 從未達標
+            make_video_result("b", rounds=[{"compression_pct": 50.0, "vmaf": 60.0}], early_exit=False),
+        ]
+        agg = build_aggregate(results, vmaf_threshold=85)
+        assert agg["vmaf_qualified_ratio"] == pytest.approx(0.5)
+        assert agg["dual_qualified_ratio"] == pytest.approx(0.0)
+
+    def test_vmaf_qualified_ratio_checks_any_round_not_just_last(self):
+        results = [
+            make_video_result(
+                "a",
+                rounds=[{"compression_pct": 5.0, "vmaf": 90.0}, {"compression_pct": 10.0, "vmaf": 70.0}],
+                early_exit=False,
+            ),
+        ]
+        agg = build_aggregate(results, vmaf_threshold=85)
+        assert agg["vmaf_qualified_ratio"] == pytest.approx(1.0)
+
 
 # ── build_result_document ───────────────────────────────────────────────
 
@@ -400,7 +440,7 @@ class TestRenderSummaryMd:
             auto_loop_max=2,
             vmaf_threshold=85,
             preview_duration_s=60,
-            video_results=[make_video_result("a", early_exit=True, rounds=[{"compression_pct": 42.0}])],
+            video_results=[make_video_result("a", early_exit=True, rounds=[{"compression_pct": 42.0, "vmaf": 90.0}])],
             now=datetime(2026, 7, 25, 10, 0, 0),
         )
         md = render_summary_md([doc])
@@ -410,6 +450,27 @@ class TestRenderSummaryMd:
         assert "42.0%" in md  # 早退壓縮率 min=median=max
         assert "0/1" in md  # fallback N/M
         assert "有效" in md
+
+    def test_table_header_has_vmaf_and_dual_qualified_columns(self):
+        md = render_summary_md([])
+        assert "VMAF 達標比例" in md
+        assert "雙達標比例" in md
+
+    def test_qualified_ratio_columns_rendered_as_percent(self):
+        doc = build_result_document(
+            model="model-a",
+            auto_loop_max=2,
+            vmaf_threshold=85,
+            preview_duration_s=60,
+            video_results=[
+                # VMAF 達標但壓縮不足 → vmaf_qualified 算入，dual_qualified 不算
+                make_video_result("a", early_exit=False, rounds=[{"compression_pct": 5.0, "vmaf": 90.0}]),
+            ],
+            now=datetime(2026, 7, 25, 10, 0, 0),
+        )
+        md = render_summary_md([doc])
+        assert "100.0%" in md  # vmaf_qualified_ratio
+        assert "0.0%" in md  # dual_qualified_ratio（與未達標比例同為 0.0%/100.0%，但至少驗證有輸出）
 
     def test_fallback_hit_marked_invalidated(self):
         doc = build_result_document(

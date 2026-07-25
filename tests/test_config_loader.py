@@ -196,6 +196,9 @@ class TestLoadConfig:
             "auto_loop",
             "params_file",
             "no_verify",
+            "vmaf_target",
+            "size_target",
+            "min_vmaf_gain",
         }
 
 
