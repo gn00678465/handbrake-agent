@@ -2,9 +2,9 @@
 
 使用 LiteLLM 提供 AI 驅動的影片轉碼參數優化建議（支援 OpenRouter 雲端與 LM Studio / Ollama 本地端），專為高品質、高效率轉碼設計。
 
-**版本：** 1.5.3
+**版本：** 2.0.0
 **狀態：** ✅ 生產就緒
-**更新：** 2026-05-09
+**更新：** 2026-07-26
 
 ---
 
@@ -61,7 +61,7 @@ pip install -r requirements.txt
 
 ### 第 2 步：設定 LLM provider
 
-在 `~/.config/hba/config.yaml` 建立 provider 設定（A0 階段僅支援 home 層設定檔，API key 一律由 shell 環境變數提供，設定檔本身不放金鑰）。
+建立 provider 設定。設定來源為四層合併：**CLI flag > `--config` 顯式檔 > 專案層 `./hba.yaml` > 機器層 `~/.config/hba/config.yaml` > 內建預設**。API key 建議放 home 層設定檔的 `env:` 區段（僅 home 層與 `--config` 顯式檔會注入環境變數，專案層的 `env:` 會被忽略並警告）或直接用 shell 環境變數。
 
 **雲端（OpenRouter）範例：**
 
@@ -95,7 +95,7 @@ uv run main.py run your_video.mp4 --vmaf 5
 
 ### 必需工具
 
-1. **Python 3.8+**（推薦 3.13）
+1. **Python 3.11+**（推薦 3.13）
 2. **LLM provider**：雲端（如 OpenRouter，需 API key）或本地端（如 LM Studio / Ollama，需自行啟動服務），見下方「設定 LLM provider」
 3. **FFmpeg** (推薦，必備於 VMAF 驗證)
 4. **HandBrake CLI** (選用，可改用 `--ffmpeg` 使用內建 FFmpeg 轉碼)
@@ -133,7 +133,7 @@ uv tool install .
 
 # 驗證安裝
 hba --version
-# handbrake-agent 1.4.0
+# handbrake-agent 2.0.0
 ```
 
 ### 更新全域安裝
@@ -234,7 +234,7 @@ hba input.mp4 --prompt "這是動畫內容，請優先保留線條清晰度"
 **A:** 一般建議 VMAF > 90 (高品質) 或 VMAF > 95 (視覺無損)。若分數低於 70，工具會自動提供診斷建議。
 
 ### Q: 我可以指定 AI 模型嗎？
-**A:** 可以，透過 `--model` 參數。目前支援 `gpt-5-mini` (預設)、`gpt-4o`、`claude-3.5-sonnet` 等。
+**A:** 可以。模型由設定檔的 `provider` + `model` 決定（無內建預設，未設定會顯示引導訊息）；`--model` 覆寫 model 部分、`--provider` 覆寫 provider。凡 LiteLLM 支援的 provider/model 皆可使用。
 
 ---
 

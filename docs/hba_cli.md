@@ -3,8 +3,10 @@
 ```text
 usage: main.py [-h] [--batch] [--config CONFIG_YAML] [--ffmpeg] [--no-verify]
                [--vmaf [N]] [--preview] [--preview-duration SECONDS] [--yes]
-               [--vmaf-feedback VMAF_JSON] [--model MODEL] [--auto-loop [N]]
-               [--prompt TEXT] [--params-file PARAMS_JSON] [--version]
+               [--vmaf-feedback VMAF_JSON] [--model MODEL]
+               [--provider PROVIDER] [--auto-loop [N]] [--prompt TEXT]
+               [--params-file PARAMS_JSON] [--vmaf-target SCORE]
+               [--size-target PERCENT] [--min-vmaf-gain SCORE] [--version]
                [input]
 
 AI 影片轉碼工具 (LiteLLM 版)
@@ -28,11 +30,17 @@ options:
   --vmaf-feedback VMAF_JSON
                         提供上次轉碼的 vmaf.json 路徑，讓 AI 依品質指標調整參數建議
   --model MODEL         覆寫設定檔中的 model（provider 沿用設定檔）
+  --provider PROVIDER   覆寫設定檔中的 provider（model 沿用設定檔或 --model）
   --auto-loop [N]       自動連續執行 preview + vmaf 迭代。不帶數字時預設執行 3 次；--auto-loop 2
                         最多執行 2 次。
   --prompt, -p TEXT     使用者自訂的額外提示詞，會附加在 AI 分析 prompt 後面
   --params-file PARAMS_JSON
                         載入先前儲存的 params.json，略過 AI 分析直接使用指定參數
+  --vmaf-target SCORE   達標所需的最低 VMAF 分數（預設 85）
+  --size-target PERCENT
+                        達標所需的最低壓縮率，單位百分比（預設 30）
+  --min-vmaf-gain SCORE
+                        連兩輪 VMAF 增益低於此值時提前結束迭代（預設 5）
   --version, -V         show program's version number and exit
 
 範例:
@@ -53,6 +61,7 @@ options:
 
   # 使用 YAML 設定檔（含 inputs 清單）
   main.py --config docs/example/config.example.yaml
+        
 ```
 
 ## `--config` 補充說明

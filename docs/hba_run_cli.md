@@ -2,8 +2,11 @@
 
 ```text
 usage: hba run [-h] [--ffmpeg] [--vmaf [N]] [--auto-loop N]
-               [--preview-duration SECONDS] [--model MODEL] [--prompt TEXT]
-               [--params-file PARAMS_JSON] [--config CONFIG_YAML] [--version]
+               [--preview-duration SECONDS] [--model MODEL]
+               [--provider PROVIDER] [--prompt TEXT]
+               [--params-file PARAMS_JSON] [--vmaf-target SCORE]
+               [--size-target PERCENT] [--min-vmaf-gain SCORE]
+               [--config CONFIG_YAML] [--version]
                [input]
 
 完整工作流程：自動迭代取得最佳參數 → 完整轉檔 → 品質驗證 → 清理暫存檔
@@ -20,9 +23,15 @@ options:
   --preview-duration SECONDS
                         預覽模式的時長（秒，預設 30 秒）
   --model MODEL         覆寫設定檔中的 model（provider 沿用設定檔）
+  --provider PROVIDER   覆寫設定檔中的 provider（model 沿用設定檔或 --model）
   --prompt, -p TEXT     使用者自訂的額外提示詞，會附加在 AI 分析 prompt 後面
   --params-file PARAMS_JSON
                         載入先前儲存的 params.json，略過 AI 分析直接使用指定參數
+  --vmaf-target SCORE   達標所需的最低 VMAF 分數（預設 85）
+  --size-target PERCENT
+                        達標所需的最低壓縮率，單位百分比（預設 30）
+  --min-vmaf-gain SCORE
+                        連兩輪 VMAF 增益低於此值時提前結束迭代（預設 5）
   --config CONFIG_YAML  載入 YAML 設定檔，可指定共用 flag 設定與 inputs 批次清單；CLI flag
                         仍會覆寫檔案值
   --version, -V         show program's version number and exit
@@ -33,6 +42,7 @@ options:
   hba run video.mp4 --auto-loop 3
   hba run video.mp4 --vmaf 5 --model gpt-4o --prompt "優先保留細節"
   hba run --config docs/example/config.example.yaml
+        
 ```
 
 ## `--config` 補充說明
