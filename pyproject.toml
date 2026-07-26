@@ -1,6 +1,6 @@
 [project]
 name = "handbrake-agent"
-version = "1.5.3"
+version = "2.0.0"
 description = "AI-powered video transcoding tool using LiteLLM"
 readme = "README.md"
 requires-python = ">=3.11"

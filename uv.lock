@@ -527,7 +527,7 @@ wheels = [
 
 [[package]]
 name = "handbrake-agent"
-version = "1.5.3"
+version = "2.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "litellm" },
