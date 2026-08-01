@@ -789,6 +789,9 @@ def _legacy_main():
   # 完整工作流程（自動迭代 + 轉檔 + 清理）
   %(prog)s run video.mp4
 
+  # 互動式建立 provider 設定檔
+  %(prog)s config init
+
   # 使用 FFmpeg + 預覽
   %(prog)s video.mp4 --ffmpeg --preview
 
@@ -880,11 +883,17 @@ def _legacy_main():
 
 
 def main():
-    """主程式入口點，支援 'run' 子命令"""
+    """主程式入口點，支援 'run' 與 'config' 子命令"""
     if len(sys.argv) >= 2 and sys.argv[1] == "run":
         # 移除 'run'，讓 _run_main 的 parser 只看到後面的參數
         sys.argv = [sys.argv[0]] + sys.argv[2:]
         _run_main()
+    elif len(sys.argv) >= 2 and sys.argv[1] == "config":
+        # 移除 'config'，讓 config_main 的 parser 只看到後面的參數
+        sys.argv = [sys.argv[0]] + sys.argv[2:]
+        from cli.config_cmd import config_main
+
+        config_main()
     else:
         _legacy_main()
 

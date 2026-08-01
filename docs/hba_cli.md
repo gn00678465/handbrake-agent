@@ -53,6 +53,9 @@ options:
   # 完整工作流程（自動迭代 + 轉檔 + 清理）
   main.py run video.mp4
 
+  # 互動式建立 provider 設定檔
+  main.py config init
+
   # 使用 FFmpeg + 預覽
   main.py video.mp4 --ffmpeg --preview
 
@@ -77,3 +80,7 @@ YAML 檔頂層 key 對應 CLI 長 flag（破折號改底線，例如 `--auto-loo
 互斥規則：
 - `--batch`（資料夾 glob）與 `--config` 內的 `inputs:` 不能同時使用，會直接報錯
 - `--config` + CLI positional `input` 同時出現時，以 CLI 為準，忽略檔案的 `inputs:` 並印警告
+
+`--config` 讀取的是**任務設定檔**（flags + inputs）。若要建立或診斷 `provider` / `model` /
+`api_base` 這組 **LLM provider 設定**，請改用 `hba config` 子命令群，見
+[`docs/hba_config_cli.md`](hba_config_cli.md)。

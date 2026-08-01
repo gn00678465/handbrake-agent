@@ -18,6 +18,7 @@
 - [使用方法](#使用方法)
   - [🎬 預覽模式 (Smart Preview)](#-預覽模式-smart-preview-推薦用於測試)
   - [🚀 run 子命令 (一鍵完整工作流程)](#-run-子命令一鍵完整工作流程)
+  - [⚙️ config 子命令 (provider 設定管理)](#-config-子命令provider-設定管理)
 - [專案結構](#專案結構)
 - [套件管理 (uv)](#套件管理-uv)
 - [測試](#測試)
@@ -30,6 +31,7 @@
 - [docs/cli_reference.md](docs/cli_reference.md) - 完整的 CLI 參數參考指南
 - [docs/hba_cli.md](docs/hba_cli.md) - `hba` CLI 指令詳細幫助
 - [docs/hba_run_cli.md](docs/hba_run_cli.md) - `hba run` 指令詳細幫助
+- [docs/hba_config_cli.md](docs/hba_config_cli.md) - `hba config` 指令詳細幫助（provider 設定的建立與診斷）
 - [AGENTS.md](AGENTS.md) - Agent 開發與架構說明
 
 ---
@@ -62,6 +64,8 @@ pip install -r requirements.txt
 ### 第 2 步：設定 LLM provider
 
 建立 provider 設定。設定來源為四層合併：**CLI flag > `--config` 顯式檔 > 專案層 `./hba.yaml` > 機器層 `~/.config/hba/config.yaml` > 內建預設**。API key 建議放 home 層設定檔的 `env:` 區段（僅 home 層與 `--config` 顯式檔會注入環境變數，專案層的 `env:` 會被忽略並警告）或直接用 shell 環境變數。
+
+可用 `hba config init` 互動式建立設定檔（會依序詢問 provider、model、api_base 與 API key），或手動建立如下範例。
 
 **雲端（OpenRouter）範例：**
 
@@ -185,6 +189,26 @@ hba run video.mp4 --auto-loop 3 --vmaf 5
 hba run video.mp4 --params-file "params_20260223.json"
 ```
 
+### ⚙️ config 子命令 (provider 設定管理)
+
+`hba config` 提供設定的建立與診斷，適合初次設定或排查「LLM 呼叫失敗」問題：
+
+```bash
+# 互動式建立設定檔（home 層 ~/.config/hba/config.yaml；加 --project 改寫專案層 ./hba.yaml）
+hba config init
+
+# 顯示各層設定檔狀態、合併後最終值（附來源層）與 env 資訊（金鑰遮蔽）
+hba config show
+
+# 靜態驗證設定是否齊備（不呼叫 LLM），有問題時 exit code 為 1
+hba config validate
+
+# 實際呼叫 LLM 送出極小 prompt，驗證 provider/model/api_base 真的可用
+hba config check
+```
+
+詳見 [`docs/hba_config_cli.md`](docs/hba_config_cli.md)。
+
 ### 其他進階選項
 
 ```bash
@@ -209,6 +233,7 @@ hba input.mp4 --prompt "這是動畫內容，請優先保留線條清晰度"
 - `tools/video_info.py`：使用 ffprobe 提取影片元數據
 - `tools/ai_analyzer.py`：透過 LiteLLM 與 AI 模型互動，根據影片資訊與 VMAF 指標產出參數建議
 - `cli/provider_config.py`：讀取 `~/.config/hba/config.yaml` 並組合 LiteLLM 所需的 provider/model/api_base 設定
+- `cli/config_cmd.py`：`hba config` 子命令群（init/show/validate/check），協助建立與診斷 provider 設定
 - `tools/transcoder.py`：封裝 FFmpeg 與 HandBrake 轉碼邏輯
 - `tools/quality.py`：計算 VMAF、PSNR、SSIM 等品質數據
 - `docs/cli_reference.md`：詳細的 CLI 指令參考

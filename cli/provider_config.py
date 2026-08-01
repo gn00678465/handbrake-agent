@@ -95,7 +95,24 @@ def _inject_env(raw: Dict[str, Any]) -> None:
         os.environ.setdefault(str(key), str(value))
 
 
-def load_provider_settings(explicit_path: Optional[str] = None) -> Dict[str, Any]:
+def get_home_config_path() -> Path:
+    """回傳 home 層設定檔路徑（~/.config/hba/config.yaml）。
+
+    以函式包裝模組層級常數 `_HOME_CONFIG_PATH`，供 `cli/config_cmd.py` 等其他模組
+    取用；函式在呼叫當下讀取模組全域變數，因此測試以 monkeypatch 替換
+    `_HOME_CONFIG_PATH` 時此函式仍會回傳替換後的值。
+    """
+    return _HOME_CONFIG_PATH
+
+
+def get_project_config_path() -> Path:
+    """回傳專案層設定檔路徑（./hba.yaml）。行為說明見 `get_home_config_path`。"""
+    return _PROJECT_CONFIG_PATH
+
+
+def load_provider_settings_with_sources(
+    explicit_path: Optional[str] = None,
+) -> Tuple[Dict[str, Any], Dict[str, str]]:
     """四層合併讀取 provider 設定：內建預設 < home 層 < 專案層 < --config 顯式檔。
 
     逐 key 淺合併（後面的層覆寫前面的層）。同時處理 `env:` 區段：
@@ -109,7 +126,9 @@ def load_provider_settings(explicit_path: Optional[str] = None) -> Dict[str, Any
         explicit_path: `--config` 指定的檔案路徑（可為 None）。
 
     Returns:
-        只含 provider/model/api_base 三個 key 的 dict（缺者不存在，非 None）。
+        (settings, sources)：settings 只含 provider/model/api_base 三個 key
+        （缺者不存在，非 None）；sources 為同樣的 key 對應到決定該值的層名稱
+        （"home" / "project" / "explicit"），缺者不存在。
     """
     home_raw = _read_yaml_file(_HOME_CONFIG_PATH)
     project_raw = _read_yaml_file(_PROJECT_CONFIG_PATH)
@@ -147,6 +166,22 @@ def load_provider_settings(explicit_path: Optional[str] = None) -> Dict[str, Any
             f"否則移除專案層的 api_base 或改用 --config 顯式指定。"
         )
 
+    return settings, sources
+
+
+def load_provider_settings(explicit_path: Optional[str] = None) -> Dict[str, Any]:
+    """四層合併讀取 provider 設定，回傳合併後的值。
+
+    委派 `load_provider_settings_with_sources`，只回傳 settings（不含來源層資訊）。
+    介面與行為和重構前完全相同，供既有呼叫端（`main.py` 等）直接使用。
+
+    Args:
+        explicit_path: `--config` 指定的檔案路徑（可為 None）。
+
+    Returns:
+        只含 provider/model/api_base 三個 key 的 dict（缺者不存在，非 None）。
+    """
+    settings, _sources = load_provider_settings_with_sources(explicit_path)
     return settings
 
 
