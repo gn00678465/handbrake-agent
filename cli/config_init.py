@@ -1,8 +1,9 @@
-"""`hba config init`：互動式精靈，建立 home 層或專案層的 provider 設定檔。
+"""`hba config init`：互動式精靈，建立設定檔（home 層 / TARGET 專案層 / TARGET 顯式檔）。
 
 流程：選 provider → 輸入 model → （視 provider）輸入 api_base → （僅雲端 provider，
-且非 --project 模式）輸入 API key → 寫入 YAML。全程用 `builtins.input()` 讀取輸入，
-方便測試以 monkeypatch 假造使用者輸入序列。
+且非專案層語意）輸入 API key → 寫入 YAML。全程用 `builtins.input()` 讀取輸入，
+方便測試以 monkeypatch 假造使用者輸入序列。TARGET 位置引數的語意判斷見
+`cli/config_target.py`。
 """
 
 from __future__ import annotations
@@ -12,7 +13,8 @@ from typing import Any, Dict, Optional
 
 import yaml
 
-from cli.provider_config import _CLOUD_PROVIDER_ENV_KEYS, get_home_config_path, get_project_config_path
+from cli.config_target import resolve_target
+from cli.provider_config import _CLOUD_PROVIDER_ENV_KEYS, get_home_config_path, get_provider_display_name
 
 _PROVIDER_CHOICES = ["openrouter", "lm_studio", "ollama", "openai"]
 
@@ -24,15 +26,23 @@ _MODEL_EXAMPLES = {
 }
 
 
-def run_init(project: bool, force: bool) -> None:
+def run_init(target: Optional[str], force: bool) -> None:
     """執行互動式設定精靈，寫出設定檔。
 
     Args:
-        project: True 時寫入專案層 `./hba.yaml`（不寫 `env:` 區段，且不詢問 API key）；
-            False 時寫入 home 層 `~/.config/hba/config.yaml`。
+        target: TARGET 位置引數（見 `cli/config_target.py`）。省略時寫入 home 層
+            `~/.config/hba/config.yaml`；目錄語意寫入 `<目錄>/hba.yaml`（專案層
+            語意，不寫 `env:` 區段、不問 API key，目錄不存在會 mkdir -p 建立）；
+            顯式檔語意（`.yaml`/`.yml` 路徑）寫入該檔，可寫 `env:` 區段。
         force: True 時目標檔已存在也直接覆寫，不詢問確認。
     """
-    target_path = get_project_config_path() if project else get_home_config_path()
+    resolved = resolve_target(target)
+    if resolved is None:
+        target_path = get_home_config_path()
+        is_project_semantics = False
+    else:
+        target_path = resolved.config_path
+        is_project_semantics = resolved.is_directory_semantics
 
     print(f"[hba config init] 目標檔案：{target_path}")
     if target_path.is_file() and not force:
@@ -51,9 +61,9 @@ def run_init(project: bool, force: bool) -> None:
     if api_base:
         data["api_base"] = api_base
 
-    if project:
+    if is_project_semantics:
         print(
-            "\n[hba config init] --project 模式：專案層 ./hba.yaml 的 env: 區段會被忽略，略過 API key 設定。"
+            "\n[hba config init] 專案層語意：此檔的 env: 區段會被忽略，略過 API key 設定。"
             "若需要 API key，請改用 shell 環境變數，或改寫 home 層 ~/.config/hba/config.yaml 的 env: 區段。"
         )
     elif provider in _CLOUD_PROVIDER_ENV_KEYS:
@@ -75,10 +85,10 @@ def run_init(project: bool, force: bool) -> None:
 
 
 def _prompt_provider() -> str:
-    """列出已知 provider 供編號選擇，回傳選定的 provider 名稱。"""
+    """列出已知 provider（顯示名稱）供編號選擇，回傳選定的 provider 字面值（小寫）。"""
     print("\n選擇 provider：")
     for i, name in enumerate(_PROVIDER_CHOICES, 1):
-        print(f"  {i}. {name}")
+        print(f"  {i}. {get_provider_display_name(name) or name}")
     while True:
         raw = builtins.input(f"輸入編號 [1-{len(_PROVIDER_CHOICES)}]: ").strip()
         if raw.isdigit() and 1 <= int(raw) <= len(_PROVIDER_CHOICES):
@@ -88,9 +98,10 @@ def _prompt_provider() -> str:
 
 def _prompt_model(provider: str) -> str:
     """提示對應 provider 的 model 範例並讀取輸入，必填。"""
+    display = get_provider_display_name(provider) or provider
     example = _MODEL_EXAMPLES.get(provider, "")
     while True:
-        raw = builtins.input(f"輸入 model（範例：{example}）: ").strip()
+        raw = builtins.input(f"輸入 {display} 的 model（範例：{example}）: ").strip()
         if raw:
             return raw
         print("model 為必填，請重新輸入。")
@@ -98,21 +109,23 @@ def _prompt_model(provider: str) -> str:
 
 def _prompt_api_base(provider: str) -> Optional[str]:
     """依 provider 決定 api_base 是否必填：lm_studio 必填，ollama/openai 選填，openrouter 不問。"""
+    display = get_provider_display_name(provider) or provider
     if provider == "openrouter":
         return None
     if provider == "lm_studio":
         while True:
-            raw = builtins.input("輸入 api_base（必填，範例：http://localhost:1234/v1）: ").strip()
+            raw = builtins.input(f"輸入 {display} 的 api_base（必填，範例：http://localhost:1234/v1）: ").strip()
             if raw:
                 return raw
             print("lm_studio 需要 api_base，請重新輸入。")
-    raw = builtins.input("輸入 api_base（選填，直接按 Enter 略過）: ").strip()
+    raw = builtins.input(f"輸入 {display} 的 api_base（選填，直接按 Enter 略過）: ").strip()
     return raw or None
 
 
 def _prompt_api_key(provider: str) -> Optional[str]:
-    """僅雲端 provider 會呼叫；提示會寫入 home 層 env: 區段，選填。"""
+    """僅雲端 provider、非專案層語意時會呼叫；提示會寫入設定檔的 env: 區段，選填。"""
+    display = get_provider_display_name(provider) or provider
     env_key = _CLOUD_PROVIDER_ENV_KEYS[provider]
-    print(f"\n輸入 {provider} 的 API key，將寫入 home 層設定檔的 env: 區段（{env_key}）。")
+    print(f"\n輸入 {display} 的 API key，將寫入設定檔的 env: 區段（{env_key}）。")
     raw = builtins.input("API key（選填，直接按 Enter 略過並改用 shell 環境變數）: ").strip()
     return raw or None

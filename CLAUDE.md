@@ -63,7 +63,7 @@ Five sequential steps printed as `[1/5]`…`[5/5]`:
 4. **Quality verification** — VMAF (`tools/quality.py`, tqdm progress) or PSNR/SSIM
 5. **Result** — size/compression report; in preview mode saves `params_*.json` if VMAF ≥ 85
 
-LLM provider/model/api_base settings are read from `~/.config/hba/config.yaml` via `cli/provider_config.py`; API keys are supplied through shell environment variables (e.g. `OPENROUTER_API_KEY`), not the config file. `cli/config_cmd.py` (with `cli/config_init.py` for the interactive wizard) builds on top of `provider_config.py` to provide `hba config init/show/validate/check` for creating and diagnosing that same provider settings.
+LLM provider/model/api_base settings are read from `~/.config/hba/config.yaml` via `cli/provider_config.py`; API keys are supplied through shell environment variables (e.g. `OPENROUTER_API_KEY`), not the config file. `cli/config_cmd.py` (with `cli/config_init.py` for the interactive wizard and `cli/config_target.py` for the shared `TARGET` positional-argument resolution) builds on top of `provider_config.py` to provide `hba config init/show/validate/check` for creating and diagnosing that same provider settings. `TARGET` is a directory (project-layer semantics, `env:` not injected) or a `.yaml`/`.yml` path (explicit-file semantics, `env:` injected); see `docs/hba_config_cli.md`.
 
 ### Run Workflow (`_run_workflow`)
 

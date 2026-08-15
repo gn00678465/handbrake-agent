@@ -191,11 +191,14 @@ hba run video.mp4 --params-file "params_20260223.json"
 
 ### ⚙️ config 子命令 (provider 設定管理)
 
-`hba config` 提供設定的建立與診斷，適合初次設定或排查「LLM 呼叫失敗」問題：
+`hba config` 提供設定的建立與診斷，適合初次設定或排查「LLM 呼叫失敗」問題。四個子命令都接受一個可選的 `TARGET` 位置引數：省略時走預設（home 層 / 四層合併）；給目錄（如 `.`）走專案層語意（`env:` 不注入）；給 `.yaml`/`.yml` 路徑走顯式檔語意（`env:` 會注入）。
 
 ```bash
-# 互動式建立設定檔（home 層 ~/.config/hba/config.yaml；加 --project 改寫專案層 ./hba.yaml）
+# 互動式建立 home 層設定檔 ~/.config/hba/config.yaml
 hba config init
+
+# 在目前目錄建立專案層設定檔 ./hba.yaml（不會問 API key）
+hba config init .
 
 # 顯示各層設定檔狀態、合併後最終值（附來源層）與 env 資訊（金鑰遮蔽）
 hba config show
