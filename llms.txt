@@ -1,0 +1,32 @@
+# handbrake-agent (hba)
+
+> AI-driven video transcoding CLI. An LLM (via LiteLLM: OpenRouter cloud, or LM Studio / Ollama local) analyzes each video and proposes H.265 encoding parameters; FFmpeg or HandBrake transcodes; VMAF verifies quality. The `run` subcommand iterates preview → VMAF → parameter refinement until both quality (VMAF ≥ target) and compression (size reduction ≥ target) are met, then performs the full transcode.
+
+Important notes for agents:
+
+- All CLI output and documentation prose are in Traditional Chinese (zh-TW). Flags, YAML keys, and exit codes are ASCII.
+- There is no default LLM model. Before first use, provider settings must exist (see `hba config`); otherwise commands fail fast with a guidance message.
+- Setup is verified when `hba config check` exits 0 — it makes a real, minimal LLM call.
+- Run from source with `uv run main.py …`, or install globally with `uv tool install .` to get the `hba` / `handbrake-agent` commands.
+- Requires Python 3.11+ and FFmpeg (VMAF verification needs FFmpeg). HandBrakeCLI is optional; pass `--ffmpeg` to transcode without it.
+
+## Docs
+
+- [README](README.md): Overview, installation, quick start, FAQ (zh-TW)
+- [hba CLI help mirror](docs/hba_cli.md): Verbatim `hba --help` for the default (legacy) mode — all flags
+- [hba run CLI help mirror](docs/hba_run_cli.md): Verbatim `hba run --help` — the Phase 1→2→3 automatic workflow
+- [hba config CLI help mirror](docs/hba_config_cli.md): Verbatim `hba config --help` — init/show/validate/check subcommands and the TARGET positional-argument semantics
+- [CLI reference](docs/cli_reference.md): Narrative parameter reference for both modes
+- [Task config example](docs/example/config.example.yaml): Annotated YAML for `--config` (shared flag values + `inputs:` batch list)
+- [Agent skill](skills/hba/SKILL.md): Step-by-step setup and operation guide written for AI agents
+
+## Architecture
+
+- [CLAUDE.md](CLAUDE.md): Codebase map — entry points, flag modules, processing pipeline, versioning
+- [CONTEXT.md](CONTEXT.md): Domain glossary (provider settings, anchor model, golden set, dual-objective qualification, best-result selection)
+- [ADR-0001](docs/adr/0001-provider-config.md): Why provider and model are separate config keys; env-injection security rules
+
+## Optional
+
+- [Refactor plan](docs/plans/2026-07-25-agent-refactor-plan.md): Eval-first Copilot→LiteLLM migration plan with decision appendix
+- [Baseline results](evals/results/summary.md): Golden-set baseline metrics for cloud and local anchor models

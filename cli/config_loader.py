@@ -23,6 +23,8 @@ import yaml
 
 ALLOWED_KEYS = {
     "model",
+    "provider",
+    "api_base",
     "prompt",
     "ffmpeg",
     "vmaf",
@@ -33,6 +35,9 @@ ALLOWED_KEYS = {
     "auto_loop",
     "params_file",
     "no_verify",
+    "vmaf_target",
+    "size_target",
+    "min_vmaf_gain",
 }
 
 INPUTS_KEY = "inputs"

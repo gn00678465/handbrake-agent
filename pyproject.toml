@@ -1,7 +1,7 @@
 [project]
 name = "handbrake-agent"
-version = "1.5.3"
-description = "AI-powered video transcoding tool using GitHub Copilot SDK"
+version = "2.0.0"
+description = "AI-powered video transcoding tool using LiteLLM"
 readme = "README.md"
 requires-python = ">=3.11"
 license = {text = "MIT"}
@@ -21,7 +21,7 @@ classifiers = [
     "Topic :: Multimedia :: Video :: Conversion",
 ]
 dependencies = [
-    "github-copilot-sdk>=0.3.0,<1.0.0",
+    "litellm>=1.93.0",
     "pyinstaller>=6.19.0",
     "pyyaml>=6.0",
     "tqdm>=4.67.3",
@@ -48,10 +48,11 @@ packages = ["tools", "cli"]
 [tool.hatch.build.targets.wheel.force-include]
 "main.py" = "main.py"
 
-[tool.uv]
-dev-dependencies = [
+[dependency-groups]
+dev = [
     "pytest>=8.3.5",
     "ruff>=0.15.0",
+    "black>=24.0.0",
 ]
 
 [tool.black]

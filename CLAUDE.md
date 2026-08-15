@@ -32,12 +32,13 @@ uv run main.py run video.mp4
 
 ### Entry Points
 
-`main()` in `main.py` dispatches based on `sys.argv[1] == "run"`:
+`main()` in `main.py` dispatches based on `sys.argv[1]`:
 
 - **Legacy mode** (`_legacy_main`): default, supports all flags including `--batch`, `--auto-loop`, `--params-file`
 - **Run subcommand** (`_run_main`): `hba run video.mp4` — runs Phase 1→2→3 workflow automatically
+- **Config subcommand** (`cli.config_cmd.config_main`): `hba config {init,show,validate,check}` — builds and diagnoses provider settings; dispatched the same way as `run` (argv[1] stripped, then delegated)
 
-Both modes use `VideoTranscoder.process_video()` as the core processing unit.
+Both processing modes use `VideoTranscoder.process_video()` as the core processing unit.
 
 ### Modular Flag System (`cli/flags/`)
 
@@ -57,10 +58,12 @@ Each flag is an independent module with a single `add_to(parser, **kwargs)` func
 Five sequential steps printed as `[1/5]`…`[5/5]`:
 
 1. **Video info** — `ffprobe` via `tools/video_info.py`
-2. **Parameters** — AI analysis via `tools/ai_analyzer.py` (GitHub Copilot SDK), or load from `--params-file`
+2. **Parameters** — AI analysis via `tools/ai_analyzer.py` (LiteLLM), or load from `--params-file`
 3. **Transcode** — FFmpeg or HandBrake via `tools/transcoder.py` (tqdm progress bar driven by stderr/stdout)
 4. **Quality verification** — VMAF (`tools/quality.py`, tqdm progress) or PSNR/SSIM
 5. **Result** — size/compression report; in preview mode saves `params_*.json` if VMAF ≥ 85
+
+LLM provider/model/api_base settings are read from `~/.config/hba/config.yaml` via `cli/provider_config.py`; API keys are supplied through shell environment variables (e.g. `OPENROUTER_API_KEY`), not the config file. `cli/config_cmd.py` (with `cli/config_init.py` for the interactive wizard and `cli/config_target.py` for the shared `TARGET` positional-argument resolution) builds on top of `provider_config.py` to provide `hba config init/show/validate/check` for creating and diagnosing that same provider settings. `TARGET` is a directory (project-layer semantics, `env:` not injected) or a `.yaml`/`.yml` path (explicit-file semantics, `env:` injected); see `docs/hba_config_cli.md`.
 
 ### Run Workflow (`_run_workflow`)
 
@@ -107,3 +110,17 @@ uv run main.py --version
 # main.py
 VMAF_GOOD_THRESHOLD = 85  # saves params and stops auto-loop early
 ```
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in this repo's GitHub Issues (`gn00678465/handbrake-agent`), operated via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five canonical triage roles, each label string equal to its name. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context — one `CONTEXT.md` plus `docs/adr/` at the repo root. See `docs/agents/domain.md`.

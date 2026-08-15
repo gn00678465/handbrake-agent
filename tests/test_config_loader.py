@@ -184,6 +184,8 @@ class TestLoadConfig:
         """白名單變動時測試會直接顯示出來，避免無聲漂移"""
         assert ALLOWED_KEYS == {
             "model",
+            "provider",
+            "api_base",
             "prompt",
             "ffmpeg",
             "vmaf",
@@ -194,6 +196,9 @@ class TestLoadConfig:
             "auto_loop",
             "params_file",
             "no_verify",
+            "vmaf_target",
+            "size_target",
+            "min_vmaf_gain",
         }
 
 

@@ -233,3 +233,10 @@ test_no_feedback*.txt
 
 # APM dependencies
 apm_modules/
+
+# Phase B golden set 影片（下載檔，checksum 記錄在 evals/golden_set.yaml；不進 git）
+evals/videos/
+
+# 專案層 provider 設定檔（偏好設定用，可能誤放 key；key 應放 home 層
+# ~/.config/hba/config.yaml，不受此 .gitignore 保護，本行只防專案層誤提交）
+hba.yaml

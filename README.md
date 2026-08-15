@@ -1,10 +1,10 @@
 # HandBrake Agent - AI 影片轉碼工具
 
-使用 GitHub Copilot SDK 提供 AI 驅動的影片轉碼參數優化建議，專為高品質、高效率轉碼設計。
+使用 LiteLLM 提供 AI 驅動的影片轉碼參數優化建議（支援 OpenRouter 雲端與 LM Studio / Ollama 本地端），專為高品質、高效率轉碼設計。
 
-**版本：** 1.5.3
+**版本：** 2.0.0
 **狀態：** ✅ 生產就緒
-**更新：** 2026-05-09
+**更新：** 2026-07-26
 
 ---
 
@@ -18,6 +18,7 @@
 - [使用方法](#使用方法)
   - [🎬 預覽模式 (Smart Preview)](#-預覽模式-smart-preview-推薦用於測試)
   - [🚀 run 子命令 (一鍵完整工作流程)](#-run-子命令一鍵完整工作流程)
+  - [⚙️ config 子命令 (provider 設定管理)](#-config-子命令provider-設定管理)
 - [專案結構](#專案結構)
 - [套件管理 (uv)](#套件管理-uv)
 - [測試](#測試)
@@ -30,13 +31,16 @@
 - [docs/cli_reference.md](docs/cli_reference.md) - 完整的 CLI 參數參考指南
 - [docs/hba_cli.md](docs/hba_cli.md) - `hba` CLI 指令詳細幫助
 - [docs/hba_run_cli.md](docs/hba_run_cli.md) - `hba run` 指令詳細幫助
+- [docs/hba_config_cli.md](docs/hba_config_cli.md) - `hba config` 指令詳細幫助（provider 設定的建立與診斷）
 - [AGENTS.md](AGENTS.md) - Agent 開發與架構說明
+- [llms.txt](llms.txt) - 給 AI agent 的文件索引（llmstxt.org 格式）
+- [skills/hba/SKILL.md](skills/hba/SKILL.md) - 給 AI agent 的 hba 安裝設定與操作 skill
 
 ---
 
 ## 功能特點
 
-- 🤖 **AI 參數優化**：使用 GitHub Copilot SDK (Claude 3.5 Sonnet / gpt-5-mini) 分析影片特性，自動建議最佳轉碼參數
+- 🤖 **AI 參數優化**：使用 LiteLLM（支援 OpenRouter 雲端與 LM Studio / Ollama 本地端）分析影片特性，自動建議最佳轉碼參數
 - 📊 **品質驗證**：支援 VMAF、PSNR、SSIM 等品質評估指標，並支援 **VMAF 取樣間隔** 以提升 5x 驗證速度
 - ⚡ **極速預覽 (Smart Preview)**：自動跳過音訊處理並採用多段切割技術，比完整轉碼快 30-50x，比一般預覽快 3x
 - 🔄 **自動迭代優化**：支援 `auto-loop` 模式，自動執行「分析 -> 預覽 -> 品質驗證 -> 參數精調」的閉環優化
@@ -59,11 +63,29 @@ uv pip install -r requirements.lock
 pip install -r requirements.txt
 ```
 
-### 第 2 步：確認 Copilot CLI
+### 第 2 步：設定 LLM provider
+
+建立 provider 設定。設定來源為四層合併：**CLI flag > `--config` 顯式檔 > 專案層 `./hba.yaml` > 機器層 `~/.config/hba/config.yaml` > 內建預設**。API key 建議放 home 層設定檔的 `env:` 區段（僅 home 層與 `--config` 顯式檔會注入環境變數，專案層的 `env:` 會被忽略並警告）或直接用 shell 環境變數。
+
+可用 `hba config init` 互動式建立設定檔（會依序詢問 provider、model、api_base 與 API key），或手動建立如下範例。
+
+**雲端（OpenRouter）範例：**
+
+```yaml
+provider: openrouter
+model: anthropic/claude-sonnet-4.5
+```
 
 ```bash
-# 檢查 Copilot CLI 是否已安裝並登入
-copilot login
+export OPENROUTER_API_KEY="your-api-key"
+```
+
+**本地端（LM Studio / Ollama）範例：**
+
+```yaml
+provider: lm_studio
+model: qwen2.5-coder-32b-instruct
+api_base: http://localhost:1234/v1
 ```
 
 ### 第 3 步：一鍵自動優化並轉碼
@@ -79,10 +101,12 @@ uv run main.py run your_video.mp4 --vmaf 5
 
 ### 必需工具
 
-1. **Python 3.8+**（推薦 3.13）
-2. **GitHub Copilot CLI** (需要有效訂閱)
+1. **Python 3.11+**（推薦 3.13）
+2. **LLM provider**：雲端（如 OpenRouter，需 API key）或本地端（如 LM Studio / Ollama，需自行啟動服務），見下方「設定 LLM provider」
 3. **FFmpeg** (推薦，必備於 VMAF 驗證)
 4. **HandBrake CLI** (選用，可改用 `--ffmpeg` 使用內建 FFmpeg 轉碼)
+
+> 從原始碼重建 `uv.lock` 需 Rust >= 1.85（litellm 的傳遞相依需求）。
 
 ---
 
@@ -115,7 +139,7 @@ uv tool install .
 
 # 驗證安裝
 hba --version
-# handbrake-agent 1.4.0
+# handbrake-agent 2.0.0
 ```
 
 ### 更新全域安裝
@@ -167,6 +191,29 @@ hba run video.mp4 --auto-loop 3 --vmaf 5
 hba run video.mp4 --params-file "params_20260223.json"
 ```
 
+### ⚙️ config 子命令 (provider 設定管理)
+
+`hba config` 提供設定的建立與診斷，適合初次設定或排查「LLM 呼叫失敗」問題。四個子命令都接受一個可選的 `TARGET` 位置引數：省略時走預設（home 層 / 四層合併）；給目錄（如 `.`）走專案層語意（`env:` 不注入）；給 `.yaml`/`.yml` 路徑走顯式檔語意（`env:` 會注入）。
+
+```bash
+# 互動式建立 home 層設定檔 ~/.config/hba/config.yaml
+hba config init
+
+# 在目前目錄建立專案層設定檔 ./hba.yaml（不會問 API key）
+hba config init .
+
+# 顯示各層設定檔狀態、合併後最終值（附來源層）與 env 資訊（金鑰遮蔽）
+hba config show
+
+# 靜態驗證設定是否齊備（不呼叫 LLM），有問題時 exit code 為 1
+hba config validate
+
+# 實際呼叫 LLM 送出極小 prompt，驗證 provider/model/api_base 真的可用
+hba config check
+```
+
+詳見 [`docs/hba_config_cli.md`](docs/hba_config_cli.md)。
+
 ### 其他進階選項
 
 ```bash
@@ -189,7 +236,9 @@ hba input.mp4 --prompt "這是動畫內容，請優先保留線條清晰度"
 
 - `main.py`：主程式入口與 CLI 邏輯
 - `tools/video_info.py`：使用 ffprobe 提取影片元數據
-- `tools/ai_analyzer.py`：與 GitHub Copilot SDK (AI) 互動，根據影片資訊與 VMAF 指標產出參數建議
+- `tools/ai_analyzer.py`：透過 LiteLLM 與 AI 模型互動，根據影片資訊與 VMAF 指標產出參數建議
+- `cli/provider_config.py`：讀取 `~/.config/hba/config.yaml` 並組合 LiteLLM 所需的 provider/model/api_base 設定
+- `cli/config_cmd.py`：`hba config` 子命令群（init/show/validate/check），協助建立與診斷 provider 設定
 - `tools/transcoder.py`：封裝 FFmpeg 與 HandBrake 轉碼邏輯
 - `tools/quality.py`：計算 VMAF、PSNR、SSIM 等品質數據
 - `docs/cli_reference.md`：詳細的 CLI 指令參考
@@ -215,7 +264,7 @@ hba input.mp4 --prompt "這是動畫內容，請優先保留線條清晰度"
 **A:** 一般建議 VMAF > 90 (高品質) 或 VMAF > 95 (視覺無損)。若分數低於 70，工具會自動提供診斷建議。
 
 ### Q: 我可以指定 AI 模型嗎？
-**A:** 可以，透過 `--model` 參數。目前支援 `gpt-5-mini` (預設)、`gpt-4o`、`claude-3.5-sonnet` 等。
+**A:** 可以。模型由設定檔的 `provider` + `model` 決定（無內建預設，未設定會顯示引導訊息）；`--model` 覆寫 model 部分、`--provider` 覆寫 provider。凡 LiteLLM 支援的 provider/model 皆可使用。
 
 ---
 

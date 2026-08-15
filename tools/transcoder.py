@@ -3,7 +3,7 @@
 import json
 import re
 import subprocess
-from typing import Any, Dict
+from typing import Any, Dict, List, Tuple
 
 from tqdm import tqdm
 
@@ -13,10 +13,36 @@ from tools.sleep_guard import prevent_sleep
 def _get_duration(path: str) -> float:
     """取得影片時長（秒）"""
     cmd = ["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", path]
-    result = subprocess.run(
-        cmd, capture_output=True, text=True, check=True, encoding="utf-8", errors="replace"
-    )
+    result = subprocess.run(cmd, capture_output=True, text=True, check=True, encoding="utf-8", errors="replace")
     return float(json.loads(result.stdout)["format"]["duration"])
+
+
+def preview_segment_plan(total_duration: float, duration_limit: float) -> List[Tuple[float, float]]:
+    """計算多段採樣預覽的 (start, duration) 清單。
+
+    起點為 total_duration 的 10%/50%/80%，每段長度為 duration_limit / 3；
+    片尾不足時該段依實際剩餘長度（EOF）截短。若某段起點已落在片尾之後
+    （剩餘長度 <= 0，極短影片才會發生），該段直接略去。
+
+    這是 transcode_with_ffmpeg（實際切片）與 calculate_vmaf（is_preview=True
+    時的參照端切片）共用的唯一分段規劃來源，避免兩邊各自算分段而彼此漂移。
+
+    Args:
+        total_duration: 來源影片總時長（秒）
+        duration_limit: 預覽時長上限（秒），三段合計約為此值
+
+    Returns:
+        [(start, duration), ...]，長度視片長可能少於 3 段
+    """
+    seg_dur = duration_limit / 3
+    plan: List[Tuple[float, float]] = []
+    for frac in (0.1, 0.5, 0.8):
+        start = total_duration * frac
+        available = total_duration - start
+        if available <= 0:
+            continue
+        plan.append((start, min(seg_dur, available)))
+    return plan
 
 
 def transcode_with_ffmpeg(
@@ -30,7 +56,7 @@ def transcode_with_ffmpeg(
         output_path: 輸出影片路徑
         params: 轉碼參數（包含 CRF, preset, resolution 等）
         duration_limit: 時長限制（秒），用於預覽模式
-        multi_segment: 是否使用多段採樣（20%, 50%, 80% 各 10 秒）
+        multi_segment: 是否使用多段採樣（10%, 50%, 80% 各 duration_limit / 3 秒）
 
     Returns:
         成功返回 True，失敗返回 False
@@ -40,17 +66,19 @@ def transcode_with_ffmpeg(
     resolution = params.get("resolution", "keep")
 
     if multi_segment and duration_limit:
-        # 多段採樣邏輯：10%, 50%, 80% 各取 duration_limit / 3 秒
+        # 多段採樣邏輯：10%, 50%, 80% 各取 duration_limit / 3 秒（片尾不足時截短）
         # preview 僅供 VMAF 使用，不需要音訊（-an），避免無音軌時 asplit 失敗
         total_dur = _get_duration(input_path)
-        seg_dur = duration_limit / 3
-        starts = [total_dur * 0.1, total_dur * 0.5, total_dur * 0.8]
+        plan = preview_segment_plan(total_dur, duration_limit)
+        n = len(plan)
 
         # 只處理影像：split → trim → concat
-        filter_str = "[0:v]split=3[sv0][sv1][sv2];"
-        for i, start in enumerate(starts):
+        split_labels = "".join(f"[sv{i}]" for i in range(n))
+        filter_str = f"[0:v]split={n}{split_labels};"
+        for i, (start, seg_dur) in enumerate(plan):
             filter_str += f"[sv{i}]trim=start={start}:duration={seg_dur},setpts=PTS-STARTPTS[v{i}];"
-        filter_str += "[v0][v1][v2]concat=n=3:v=1:a=0[outv]"
+        concat_labels = "".join(f"[v{i}]" for i in range(n))
+        filter_str += f"{concat_labels}concat=n={n}:v=1:a=0[outv]"
 
         if resolution != "keep":
             filter_str += f";[outv]scale={resolution}[finalv]"
@@ -59,10 +87,20 @@ def transcode_with_ffmpeg(
             map_video = "[outv]"
 
         cmd = [
-            "ffmpeg", "-y", "-i", input_path,
-            "-filter_complex", filter_str,
-            "-map", map_video,
-            "-c:v", "libx265", "-crf", str(crf), "-preset", preset,
+            "ffmpeg",
+            "-y",
+            "-i",
+            input_path,
+            "-filter_complex",
+            filter_str,
+            "-map",
+            map_video,
+            "-c:v",
+            "libx265",
+            "-crf",
+            str(crf),
+            "-preset",
+            preset,
             "-an",  # preview 不需要音訊
             output_path,
         ]

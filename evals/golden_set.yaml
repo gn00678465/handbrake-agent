@@ -1,0 +1,100 @@
+# Phase B Golden Set — 固定評測集
+#
+# 用途：main.py / tools 的 model swap 基線評測（見 docs/plans/2026-07-25-agent-refactor-plan.md
+# 附錄 A、CONTEXT.md「Golden Set」詞條）。以 evals/run_baseline.py --fetch 下載並驗證 checksum。
+#
+# 欄位皆為實測值：
+#   - sha256/size_bytes：下載檔案後以 `shasum -a 256` 與 `stat` 實算。
+#   - duration_s/resolution/codec/bit_rate_kbps：以 `ffprobe -show_format -show_streams` 實測
+#     （video stream；bit_rate 優先取 format 層級，缺席則退回 video stream 層級）。
+#
+# 下載總量：約 212 MB（6 支影片），在 1GB 預算內。
+#
+# 分類（每類至少一支）：動畫 / 實拍 / 高動態 / 低位元率 / 已壓過（重編碼）。
+# 時長：3 支 ≥ 60 秒（caminandes 90s、greenland-aerial 64s、drone-reel 103s），
+# 滿足「preview 多段採樣需要 ≥60 秒較有意義，至少一半的片子要 ≥60 秒」（6 支中 3 支）。
+
+- id: animation-caminandes-llama-drama
+  url: https://archive.org/download/Caminandes1LlamaDrama/01_llama_drama_1080p.mp4
+  sha256: 90cbebdd3ce684a7f8716d45dee1f52d2b1608fd22966637b4d26af1a6db0ebf
+  size_bytes: 35103580
+  duration_s: 90.00
+  resolution: 1920x1080
+  codec: h264
+  bit_rate_kbps: 3120
+  category: 動畫
+  licence: "CC-BY 3.0 — https://archive.org/details/Caminandes1LlamaDrama (Blender Foundation / Pablo Vázquez)"
+  notes: >-
+    完整短片（非預告片），Blender Foundation 開放動畫電影，純 CG 角色動畫、有連續運鏡與角色動作，
+    代表「動畫」類的典型轉碼場景。
+
+- id: live-action-greenland-aerial
+  url: "https://upload.wikimedia.org/wikipedia/commons/4/45/Summit_Camp_Greenland%2C_aerial_video.webm"
+  sha256: "1799f05a73a82d70295eb44251738384d6d5b869fa4f7ce3209d9a8fa6255442"
+  size_bytes: 17150378
+  duration_s: 63.80
+  resolution: 1920x1080
+  codec: vp8
+  bit_rate_kbps: 2151
+  category: 實拍
+  licence: "CC BY-SA 4.0 — https://commons.wikimedia.org/wiki/File:Summit_Camp_Greenland,_aerial_video.webm (Capricorn4049)"
+  notes: >-
+    真實空拍實景素材（非 CG），格陵蘭 Summit Camp 空拍影片，代表「實拍」類——真實相機雜訊、
+    自然光影與地形細節，與純 CG 素材的壓縮特性不同。
+
+- id: high-motion-drone-reel-2018
+  url: https://upload.wikimedia.org/wikipedia/commons/9/92/Drone_Reel_2018.webm
+  sha256: ae48385f6a75c2cb28f0b3f48ee9060acaed7ad64645783efe209da7fc01a389
+  size_bytes: 158910722
+  duration_s: 103.09
+  resolution: 1920x1080
+  codec: vp9
+  bit_rate_kbps: 12332
+  category: 高動態
+  licence: "CC BY 3.0 — https://commons.wikimedia.org/wiki/File:Drone_Reel_2018.webm (danielremler, vimeo.com/danielremler)"
+  notes: >-
+    空拍剪輯 reel，快速運鏡、頻繁鏡頭切換與高速掠過地形，實際來源的高動態場景（而非合成測試片），
+    代表「高動態」類；原始位元率高（12.3 Mbps），適合觀察 motion2 高值時的參數調整行為。
+
+- id: low-bitrate-bbb-1080p-10s
+  url: https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/1080/Big_Buck_Bunny_1080_10s_1MB.mp4
+  sha256: 38d763af0161e28145e6300d9a5b3b1e4a387ed8f6c4ba7ac1a5f2948d8fac51
+  size_bytes: 1046987
+  duration_s: 10.00
+  resolution: 1920x1080
+  codec: h264
+  bit_rate_kbps: 838
+  category: 低位元率
+  licence: "CC-BY 3.0 — https://www.bigbuckbunny.org (Blender Foundation)；本檔為 test-videos.co.uk 提供的固定大小切片"
+  notes: >-
+    1080p 但檔案被限制在 1MB/10s（≈838 kbps），對 1080p 而言是極低位元率，畫面已有明顯區塊化，
+    代表「低位元率」類的來源素材。時長 10 秒（test-videos.co.uk 僅提供固定 10 秒切片）。
+
+- id: recompressed-sintel-trailer-480p
+  url: https://download.blender.org/durian/trailer/sintel_trailer-480p.mp4
+  sha256: b670602fa00934ca27c4351bb0efe7ea7a07fae57284e44226025eeed7c51254
+  size_bytes: 4372373
+  duration_s: 52.21
+  resolution: 854x480
+  codec: h264
+  bit_rate_kbps: 670
+  category: 已壓過
+  licence: "CC-BY 3.0 — https://www.sintel.org (Blender Foundation, Durian Open Movie Project)"
+  notes: >-
+    與 Sintel 1080p 母版相比，此為官方釋出的 480p 低位元率重編碼版本（670 kbps），已帶有前一輪壓縮的
+    generation loss（邊緣/細節損失），代表「已壓過（重編碼）」類——測試對已經失真過的素材再次轉碼時
+    的參數選擇行為。
+
+- id: high-motion-jellyfish-1080p-10s
+  url: https://test-videos.co.uk/vids/jellyfish/mp4/h264/1080/Jellyfish_1080_10s_5MB.mp4
+  sha256: 1d17815c748e974a9fad25d67d1901d0a2160fd6c7052640ac66670f64d67171
+  size_bytes: 5242409
+  duration_s: 10.01
+  resolution: 1920x1080
+  codec: h264
+  bit_rate_kbps: 4190
+  category: 高動態
+  licence: "來源 jell.yfish.us；業界常見的免費轉碼測試片（未標示明確授權條款），經 test-videos.co.uk 轉存為固定大小切片"
+  notes: >-
+    業界慣用的高動態/高細節「torture test」測試片（複雜水母紋理 + 持續游動），與 drone-reel（真實
+    空拍長片）互補，提供短片、合成測試片版本的高動態樣本。時長 10 秒。

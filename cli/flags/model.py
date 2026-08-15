@@ -1,9 +1,5 @@
-"""--model flag：指定 Copilot SDK 使用的 AI 模型"""
-
-DEFAULT_MODEL = "gpt-5-mini"
+"""--model flag：覆寫設定檔中的 model（provider 沿用設定檔）"""
 
 
-def add_to(parser, default: str = DEFAULT_MODEL):
-    parser.add_argument(
-        "--model", default=default, metavar="MODEL", help=f"指定 Copilot SDK 使用的 AI 模型（預設：{default}）"
-    )
+def add_to(parser, default=None):
+    parser.add_argument("--model", default=default, metavar="MODEL", help="覆寫設定檔中的 model（provider 沿用設定檔）")
