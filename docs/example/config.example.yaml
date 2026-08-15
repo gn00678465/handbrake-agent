@@ -12,8 +12,11 @@
 #   - 不在白名單內的 key 會被忽略並印警告
 
 # ─── 共用設定（任一可省略）─────────────────────────────────────
-# AI 模型（對應 --model）
-model: gpt-5-mini
+# LLM provider 設定（對應 --provider / --model；覆寫 provider 設定檔中的值）
+# 完整的 provider 設定說明見 `hba config --help` 與 docs/hba_config_cli.md
+# provider: openrouter
+# model: anthropic/claude-sonnet-4.5
+# api_base: http://localhost:1234/v1   # lm_studio 必填，其他 provider 視需要
 
 # 額外的 AI 提示詞（對應 --prompt）
 # prompt: "優先保留細節，可接受較高 CRF"

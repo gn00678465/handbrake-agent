@@ -33,6 +33,8 @@
 - [docs/hba_run_cli.md](docs/hba_run_cli.md) - `hba run` 指令詳細幫助
 - [docs/hba_config_cli.md](docs/hba_config_cli.md) - `hba config` 指令詳細幫助（provider 設定的建立與診斷）
 - [AGENTS.md](AGENTS.md) - Agent 開發與架構說明
+- [llms.txt](llms.txt) - 給 AI agent 的文件索引（llmstxt.org 格式）
+- [skills/hba/SKILL.md](skills/hba/SKILL.md) - 給 AI agent 的 hba 安裝設定與操作 skill
 
 ---
 
